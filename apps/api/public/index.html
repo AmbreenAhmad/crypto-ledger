@@ -6,76 +6,165 @@
 <title>Crypto Ledger</title>
 <style>
   :root {
-    --black: #050806;
-    --panel: #0b120e;
-    --panel-2: #0f1a14;
-    --green-900: #062b1c;
-    --green-700: #0d4d33;
-    --green-500: #1a7a50;
-    --green-300: #5fd39a;
-    --text: #e6f2eb;
-    --muted: #8fa89a;
-    --border: #1b2a22;
-    --loss: #e07a6e;
+    --black: #070507;
+    --panel: rgba(22, 13, 19, 0.72);
+    --panel-2: #1a1016;
+    --pink-900: #3a0f27;
+    --pink-700: #8c2a5c;
+    --pink-500: #ff69b4; /* hot pink */
+    --pink-300: #ffb6c1; /* light pink */
+    --pink-100: #ffe4ec;
+    --text: #fbeef3;
+    --muted: #b89aa8;
+    --border: rgba(255, 182, 193, 0.14);
+    --loss: #ff8a7a;
+    --gain: #ffb6c1;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --shadow: 0 10px 30px -12px rgba(255, 105, 180, 0.35);
   }
   * { box-sizing: border-box; }
-  html { color-scheme: dark; }
+  html { color-scheme: dark; scroll-behavior: smooth; }
   body {
     margin: 0;
-    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font: 15px/1.55 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     color: var(--text);
-    background: radial-gradient(1200px 600px at 10% -10%, var(--green-900), var(--black) 60%) fixed, var(--black);
+    background: var(--black);
     min-height: 100vh;
+    overflow-x: hidden;
   }
+  /* Soft drifting pink glow behind the page */
+  body::before, body::after {
+    content: ""; position: fixed; z-index: -1; border-radius: 50%; filter: blur(90px); opacity: 0.45;
+    animation: drift 18s var(--ease) infinite alternate;
+  }
+  body::before { width: 520px; height: 520px; background: var(--pink-700); top: -160px; left: -120px; }
+  body::after { width: 420px; height: 420px; background: #5a1a3e; bottom: -160px; right: -100px; animation-delay: -9s; }
+  @keyframes drift { to { transform: translate(80px, 60px) scale(1.15); } }
+
   header {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 18px 32px; border-bottom: 1px solid var(--border);
-    background: rgba(5, 8, 6, 0.85); backdrop-filter: blur(6px); position: sticky; top: 0;
+    padding: 16px 32px; border-bottom: 1px solid var(--border);
+    background: rgba(7, 5, 7, 0.7); backdrop-filter: blur(12px); position: sticky; top: 0; z-index: 10;
+    animation: slideDown 0.7s var(--ease) both;
   }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.2px; }
-  .logo { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, var(--green-500), var(--green-900)); border: 1px solid var(--green-700); }
-  header nav a { color: var(--muted); text-decoration: none; margin-left: 20px; font-size: 14px; }
-  header nav a:hover { color: var(--green-300); }
-  main { max-width: 1100px; margin: 0 auto; padding: 40px 32px 80px; }
-  .hero h1 { font-size: 36px; margin: 0 0 8px; }
-  .hero h1 span { color: var(--green-300); }
-  .hero p { color: var(--muted); max-width: 640px; margin: 0 0 32px; }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
+  .logo {
+    width: 30px; height: 30px; border-radius: 9px;
+    background: linear-gradient(135deg, var(--pink-300), var(--pink-500) 50%, var(--pink-700));
+    background-size: 200% 200%; animation: shimmer 6s ease infinite; box-shadow: var(--shadow);
+  }
+  header nav a {
+    position: relative; color: var(--muted); text-decoration: none; margin-left: 24px; font-size: 14px;
+    transition: color 0.3s var(--ease);
+  }
+  header nav a::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -4px; height: 2px; border-radius: 2px;
+    background: var(--pink-500); transform: scaleX(0); transform-origin: left; transition: transform 0.35s var(--ease);
+  }
+  header nav a:hover { color: var(--pink-300); }
+  header nav a:hover::after { transform: scaleX(1); }
+
+  main { max-width: 1100px; margin: 0 auto; padding: 56px 32px 80px; }
+  .hero h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.5px; }
+  .hero h1 span {
+    background: linear-gradient(90deg, var(--pink-300), var(--pink-500), var(--pink-100), var(--pink-300));
+    background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: shimmer 8s linear infinite;
+  }
+  .hero p { color: var(--muted); max-width: 640px; margin: 0 0 36px; font-size: 16px; }
+
+  .reveal { opacity: 0; animation: fadeUp 0.8s var(--ease) forwards; }
+  .d1 { animation-delay: 0.1s; } .d2 { animation-delay: 0.2s; } .d3 { animation-delay: 0.3s; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+  @keyframes slideDown { from { opacity: 0; transform: translateY(-100%); } to { opacity: 1; transform: none; } }
+  @keyframes shimmer { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 24px;
+    backdrop-filter: blur(8px);
+    transition: transform 0.4s var(--ease), border-color 0.4s var(--ease), box-shadow 0.4s var(--ease);
+  }
+  .card:hover { border-color: rgba(255, 105, 180, 0.35); box-shadow: var(--shadow); }
   .grid { display: grid; gap: 16px; }
   .controls { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: end; }
-  label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); margin-bottom: 6px; }
+  label { display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--muted); margin-bottom: 7px; }
   input, select {
-    width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border);
+    width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
     background: var(--panel-2); color: var(--text); font: inherit;
+    transition: border-color 0.3s var(--ease), box-shadow 0.3s var(--ease), background 0.3s var(--ease);
   }
-  input[type=file] { padding: 7px; }
-  input:focus, select:focus { outline: 2px solid var(--green-500); outline-offset: 0; }
+  input:hover, select:hover { border-color: rgba(255, 182, 193, 0.35); }
+  input:focus, select:focus { outline: none; border-color: var(--pink-500); box-shadow: 0 0 0 4px rgba(255, 105, 180, 0.18); }
+  input[type=file] { padding: 7px; cursor: pointer; }
+  input[type=file]::file-selector-button {
+    margin-right: 10px; padding: 6px 12px; border: 0; border-radius: 7px; cursor: pointer;
+    background: var(--pink-900); color: var(--pink-300); font: inherit; font-size: 13px;
+    transition: background 0.3s var(--ease), color 0.3s var(--ease);
+  }
+  input[type=file]::file-selector-button:hover { background: var(--pink-700); color: #fff; }
+
   button {
-    padding: 10px 16px; border-radius: 8px; border: 1px solid var(--green-700); cursor: pointer;
-    background: var(--green-700); color: var(--text); font: inherit; font-weight: 600;
+    position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 8px;
+    padding: 11px 20px; border-radius: 10px; border: 1px solid transparent; cursor: pointer;
+    background: linear-gradient(135deg, var(--pink-500), var(--pink-700)); color: #fff; font: inherit; font-weight: 600;
+    box-shadow: 0 6px 18px -8px rgba(255, 105, 180, 0.6);
+    transition: transform 0.3s var(--ease), box-shadow 0.3s var(--ease), filter 0.3s var(--ease), background 0.3s var(--ease);
   }
-  button:hover { background: var(--green-500); }
-  button.ghost { background: transparent; color: var(--green-300); }
-  button.ghost:hover { background: var(--green-900); }
-  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
-  .stats { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 24px 0; }
+  button::after { /* light sweep on hover */
+    content: ""; position: absolute; inset: 0; transform: translateX(-120%);
+    background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.28) 50%, transparent 80%);
+    transition: transform 0.7s var(--ease);
+  }
+  button:hover { transform: translateY(-2px); box-shadow: 0 12px 26px -10px rgba(255, 105, 180, 0.75); filter: brightness(1.08); }
+  button:hover::after { transform: translateX(120%); }
+  button:active { transform: translateY(0) scale(0.98); }
+  button:focus-visible { outline: none; box-shadow: 0 0 0 4px rgba(255, 105, 180, 0.3); }
+  button.ghost { background: transparent; color: var(--pink-300); border-color: rgba(255, 105, 180, 0.45); box-shadow: none; }
+  button.ghost:hover { background: rgba(255, 105, 180, 0.1); border-color: var(--pink-500); }
+  button[disabled] { opacity: 0.7; cursor: progress; transform: none; }
+  .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff; animation: spin 0.7s linear infinite; display: none; }
+  button.loading .spinner { display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 20px; }
+
+  .stats { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 28px 0; }
+  .stat:hover { transform: translateY(-4px); }
   .stat .label { color: var(--muted); font-size: 13px; }
-  .stat .value { font-size: 26px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
-  .pos { color: var(--green-300); } .neg { color: var(--loss); }
-  h2 { font-size: 18px; margin: 32px 0 12px; }
+  .stat .value { font-size: 28px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; transition: color 0.4s var(--ease); }
+  .pos { color: var(--gain); } .neg { color: var(--loss); }
+  h2 { font-size: 18px; margin: 36px 0 14px; letter-spacing: -0.2px; }
   table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: right; }
+  th, td { padding: 12px 14px; border-bottom: 1px solid var(--border); text-align: right; }
   th:first-child, td:first-child { text-align: left; }
   th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  tbody tr { transition: background 0.25s var(--ease); }
+  tbody tr:hover { background: rgba(255, 105, 180, 0.07); }
+  tbody tr:last-child td { border-bottom: 0; }
+
   .downloads a {
-    display: inline-block; margin: 0 8px 8px 0; padding: 8px 12px; border-radius: 8px;
-    border: 1px solid var(--green-700); color: var(--green-300); text-decoration: none; font-size: 14px;
+    display: inline-flex; align-items: center; gap: 6px; margin: 0 10px 10px 0; padding: 9px 14px; border-radius: 10px;
+    border: 1px solid rgba(255, 105, 180, 0.4); color: var(--pink-300); text-decoration: none; font-size: 14px;
+    transition: transform 0.3s var(--ease), background 0.3s var(--ease), color 0.3s var(--ease), border-color 0.3s var(--ease);
   }
-  .downloads a:hover { background: var(--green-900); }
-  .status { color: var(--muted); font-size: 14px; margin-top: 12px; min-height: 20px; }
-  .warn { color: #e0c36e; }
+  .downloads a::before { content: "\2193"; transition: transform 0.3s var(--ease); }
+  .downloads a:hover { background: var(--pink-500); border-color: var(--pink-500); color: #fff; transform: translateY(-2px); }
+  .downloads a:hover::before { transform: translateY(2px); }
+
+  .status { color: var(--muted); font-size: 14px; margin-top: 14px; min-height: 22px; transition: opacity 0.3s var(--ease); }
+  .warn { color: #ffd59a; }
+  #results { transition: opacity 0.6s var(--ease), transform 0.6s var(--ease); }
+  #results.hidden { display: block; opacity: 0; transform: translateY(16px); pointer-events: none; height: 0; overflow: hidden; }
+  #results .card { animation: fadeUp 0.6s var(--ease) both; }
+  #results .stats .card:nth-child(2) { animation-delay: 0.06s; }
+  #results .stats .card:nth-child(3) { animation-delay: 0.12s; }
+  #results .stats .card:nth-child(4) { animation-delay: 0.18s; }
   .hidden { display: none; }
-  footer { color: var(--muted); font-size: 13px; text-align: center; padding: 24px; border-top: 1px solid var(--border); }
+  footer { color: var(--muted); font-size: 13px; text-align: center; padding: 28px; border-top: 1px solid var(--border); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal { opacity: 1; }
+  }
 </style>
 </head>
 <body>
@@ -84,12 +173,12 @@
   <nav><a href="#upload">Import</a><a href="#results">Reports</a></nav>
 </header>
 <main>
-  <section class="hero">
+  <section class="hero reveal">
     <h1>Crypto accounting, <span>balanced to the cent.</span></h1>
     <p>Import wallet and exchange transactions, track cost basis lots with FIFO, LIFO or HIFO, and get realized gains, income, holdings and a double-entry journal ready for your general ledger.</p>
   </section>
 
-  <section id="upload" class="card">
+  <section id="upload" class="card reveal d2">
     <div class="grid controls">
       <div><label for="tx">Transactions CSV</label><input id="tx" type="file" accept=".csv,text/csv" /></div>
       <div><label for="prices">Prices CSV (optional)</label><input id="prices" type="file" accept=".csv,text/csv" /></div>
@@ -101,8 +190,8 @@
       <div><label for="to">To</label><input id="to" type="date" /></div>
     </div>
     <div class="actions">
-      <button id="run">Import and calculate</button>
-      <button id="sample" class="ghost">Try with sample data</button>
+      <button id="run"><span class="spinner"></span>Import and calculate</button>
+      <button id="sample" class="ghost"><span class="spinner"></span>Try with sample data</button>
     </div>
     <div id="status" class="status"></div>
   </section>
@@ -130,12 +219,27 @@
     <div class="card downloads" id="downloads"></div>
   </section>
 </main>
-<footer>Crypto Ledger subledger. Figures are in the base currency and calculated locally by your server.</footer>
+<footer class="reveal d3">Crypto Ledger subledger. Figures are in the base currency and calculated locally by your server.</footer>
 
 <script>
   const $ = (id) => document.getElementById(id);
   const fmt = (v) => (v === undefined || v === null ? "" : Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-  const signed = (el, v) => { el.textContent = fmt(v); el.className = "value " + (Number(v) < 0 ? "neg" : "pos"); };
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const signed = (el, v) => {
+    el.className = "value " + (Number(v) < 0 ? "neg" : "pos");
+    const target = Number(v), start = performance.now(), dur = 900;
+    if (reduced) return (el.textContent = fmt(target));
+    const tick = (t) => {
+      const k = Math.min(1, (t - start) / dur), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = fmt(target * e);
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+  async function busy(btn, fn) {
+    btn.disabled = true; btn.classList.add("loading");
+    try { await fn(); } finally { btn.disabled = false; btn.classList.remove("loading"); }
+  }
   const status = (msg) => ($("status").textContent = msg);
 
   async function post(url, body) {
@@ -169,6 +273,8 @@
     $("downloads").innerHTML = ["disposals", "journal", "trial-balance", "rollforward", "holdings"]
       .map((n) => `<a href="/reports/${n}.csv?${q}" download="${n}.csv">${n.replace("-", " ")}.csv</a>`).join("");
     $("results").classList.remove("hidden");
+    $("results").querySelectorAll(".card").forEach((c) => { c.style.animation = "none"; c.offsetHeight; c.style.animation = ""; });
+    $("results").scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
   }
 
   async function load(txText, pricesText) {
@@ -180,7 +286,7 @@
     status(`Imported ${imp.imported} transaction(s)${issues}.`);
   }
 
-  $("run").onclick = async () => {
+  $("run").onclick = () => busy($("run"), async () => {
     try {
       const tx = $("tx").files[0];
       if (!tx) return status("Choose a transactions CSV first.");
@@ -188,16 +294,16 @@
       status("Calculating...");
       await load(await tx.text(), pr ? await pr.text() : undefined);
     } catch (e) { status("Error: " + e.message); }
-  };
+  });
 
-  $("sample").onclick = async () => {
+  $("sample").onclick = () => busy($("sample"), async () => {
     try {
       status("Loading sample data...");
       const [tx, pr] = await Promise.all(["transactions", "prices"].map((n) => fetch(`/examples/${n}.csv`).then((r) => r.text())));
       $("to").value = "2024-12-31";
       await load(tx, pr);
     } catch (e) { status("Error: " + e.message); }
-  };
+  });
 </script>
 </body>
 </html>
