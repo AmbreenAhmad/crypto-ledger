@@ -31,6 +31,10 @@ describe("API", () => {
     expect(journal.headers["content-type"]).toContain("text/csv");
     expect(journal.body.split("\n")[0]).toBe("Date,Entry,Kind,Account,Debit,Credit,Asset,Quantity,Memo");
 
+    const home = await app.inject({ url: "/" });
+    expect(home.headers["content-type"]).toContain("text/html");
+    expect(home.body).toContain("Crypto Ledger");
+
     const bad = await app.inject({ url: "/reports/summary?method=AVG" });
     expect(bad.statusCode).toBe(400);
   });

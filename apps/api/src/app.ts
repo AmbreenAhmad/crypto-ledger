@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
@@ -52,6 +53,20 @@ export function buildApp(): FastifyInstance {
     if (err instanceof z.ZodError) return reply.status(400).send({ error: "Invalid query", issues: err.issues });
     const e = err as { statusCode?: number; message?: string };
     return reply.status(e.statusCode ?? 500).send({ error: e.message ?? "Internal error" });
+  });
+
+  // Home page and sample data for the browser UI.
+  const asset = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+  const homePage = asset("../public/index.html");
+  app.get("/", async (_req, reply) => reply.type("text/html; charset=utf-8").send(homePage));
+  const samples: Record<string, string> = {
+    "transactions.csv": "../../../examples/transactions.csv",
+    "prices.csv": "../../../examples/prices.csv",
+  };
+  app.get<{ Params: { name: string } }>("/examples/:name", async (req, reply) => {
+    const rel = samples[req.params.name];
+    if (!rel) return reply.status(404).send({ error: "Unknown sample" });
+    return reply.type("text/csv").send(asset(rel));
   });
 
   app.get("/health", async () => ({ ok: true }));

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Crypto Ledger</title>
+<style>
+  :root {
+    --black: #050806;
+    --panel: #0b120e;
+    --panel-2: #0f1a14;
+    --green-900: #062b1c;
+    --green-700: #0d4d33;
+    --green-500: #1a7a50;
+    --green-300: #5fd39a;
+    --text: #e6f2eb;
+    --muted: #8fa89a;
+    --border: #1b2a22;
+    --loss: #e07a6e;
+  }
+  * { box-sizing: border-box; }
+  html { color-scheme: dark; }
+  body {
+    margin: 0;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    background: radial-gradient(1200px 600px at 10% -10%, var(--green-900), var(--black) 60%) fixed, var(--black);
+    min-height: 100vh;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 32px; border-bottom: 1px solid var(--border);
+    background: rgba(5, 8, 6, 0.85); backdrop-filter: blur(6px); position: sticky; top: 0;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.2px; }
+  .logo { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, var(--green-500), var(--green-900)); border: 1px solid var(--green-700); }
+  header nav a { color: var(--muted); text-decoration: none; margin-left: 20px; font-size: 14px; }
+  header nav a:hover { color: var(--green-300); }
+  main { max-width: 1100px; margin: 0 auto; padding: 40px 32px 80px; }
+  .hero h1 { font-size: 36px; margin: 0 0 8px; }
+  .hero h1 span { color: var(--green-300); }
+  .hero p { color: var(--muted); max-width: 640px; margin: 0 0 32px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 22px; }
+  .grid { display: grid; gap: 16px; }
+  .controls { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: end; }
+  label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); margin-bottom: 6px; }
+  input, select {
+    width: 100%; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text); font: inherit;
+  }
+  input[type=file] { padding: 7px; }
+  input:focus, select:focus { outline: 2px solid var(--green-500); outline-offset: 0; }
+  button {
+    padding: 10px 16px; border-radius: 8px; border: 1px solid var(--green-700); cursor: pointer;
+    background: var(--green-700); color: var(--text); font: inherit; font-weight: 600;
+  }
+  button:hover { background: var(--green-500); }
+  button.ghost { background: transparent; color: var(--green-300); }
+  button.ghost:hover { background: var(--green-900); }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+  .stats { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin: 24px 0; }
+  .stat .label { color: var(--muted); font-size: 13px; }
+  .stat .value { font-size: 26px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--green-300); } .neg { color: var(--loss); }
+  h2 { font-size: 18px; margin: 32px 0 12px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  .downloads a {
+    display: inline-block; margin: 0 8px 8px 0; padding: 8px 12px; border-radius: 8px;
+    border: 1px solid var(--green-700); color: var(--green-300); text-decoration: none; font-size: 14px;
+  }
+  .downloads a:hover { background: var(--green-900); }
+  .status { color: var(--muted); font-size: 14px; margin-top: 12px; min-height: 20px; }
+  .warn { color: #e0c36e; }
+  .hidden { display: none; }
+  footer { color: var(--muted); font-size: 13px; text-align: center; padding: 24px; border-top: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><div class="logo"></div>Crypto Ledger</div>
+  <nav><a href="#upload">Import</a><a href="#results">Reports</a></nav>
+</header>
+<main>
+  <section class="hero">
+    <h1>Crypto accounting, <span>balanced to the cent.</span></h1>
+    <p>Import wallet and exchange transactions, track cost basis lots with FIFO, LIFO or HIFO, and get realized gains, income, holdings and a double-entry journal ready for your general ledger.</p>
+  </section>
+
+  <section id="upload" class="card">
+    <div class="grid controls">
+      <div><label for="tx">Transactions CSV</label><input id="tx" type="file" accept=".csv,text/csv" /></div>
+      <div><label for="prices">Prices CSV (optional)</label><input id="prices" type="file" accept=".csv,text/csv" /></div>
+      <div><label for="method">Method</label>
+        <select id="method"><option>FIFO</option><option>LIFO</option><option>HIFO</option></select></div>
+      <div><label for="pooling">Pooling</label>
+        <select id="pooling"><option value="wallet">Per wallet</option><option value="universal">Universal</option></select></div>
+      <div><label for="from">From</label><input id="from" type="date" /></div>
+      <div><label for="to">To</label><input id="to" type="date" /></div>
+    </div>
+    <div class="actions">
+      <button id="run">Import and calculate</button>
+      <button id="sample" class="ghost">Try with sample data</button>
+    </div>
+    <div id="status" class="status"></div>
+  </section>
+
+  <section id="results" class="hidden">
+    <div class="grid stats">
+      <div class="card stat"><div class="label">Short-term gain</div><div id="st" class="value">0</div></div>
+      <div class="card stat"><div class="label">Long-term gain</div><div id="lt" class="value">0</div></div>
+      <div class="card stat"><div class="label">Total realized</div><div id="total" class="value">0</div></div>
+      <div class="card stat"><div class="label">Crypto income</div><div id="income" class="value">0</div></div>
+    </div>
+
+    <h2>Holdings</h2>
+    <div class="card"><table>
+      <thead><tr><th>Asset</th><th>Quantity</th><th>Cost basis</th><th>Market value</th><th>Unrealized</th></tr></thead>
+      <tbody id="holdings"></tbody>
+    </table></div>
+
+    <div id="warnings-wrap" class="hidden">
+      <h2>Warnings</h2>
+      <div class="card"><ul id="warnings" class="warn"></ul></div>
+    </div>
+
+    <h2>Download reports</h2>
+    <div class="card downloads" id="downloads"></div>
+  </section>
+</main>
+<footer>Crypto Ledger subledger. Figures are in the base currency and calculated locally by your server.</footer>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const fmt = (v) => (v === undefined || v === null ? "" : Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const signed = (el, v) => { el.textContent = fmt(v); el.className = "value " + (Number(v) < 0 ? "neg" : "pos"); };
+  const status = (msg) => ($("status").textContent = msg);
+
+  async function post(url, body) {
+    const r = await fetch(url, { method: "POST", headers: { "content-type": "text/csv" }, body });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  }
+
+  function query() {
+    const q = new URLSearchParams({ method: $("method").value, pooling: $("pooling").value });
+    if ($("from").value) q.set("from", $("from").value);
+    if ($("to").value) q.set("to", $("to").value);
+    return q.toString();
+  }
+
+  async function calculate() {
+    const r = await fetch("/reports/summary?" + query());
+    const s = await r.json();
+    if (!r.ok) throw new Error(s.error || r.statusText);
+    signed($("st"), s.realized.shortTerm.gain);
+    signed($("lt"), s.realized.longTerm.gain);
+    signed($("total"), s.realized.total);
+    signed($("income"), s.income);
+    $("holdings").innerHTML = s.holdings.length
+      ? s.holdings.map((h) => `<tr><td>${h.asset}</td><td>${h.amount}</td><td>${fmt(h.costBasis)}</td><td>${fmt(h.marketValue)}</td><td class="${Number(h.unrealizedGain) < 0 ? "neg" : "pos"}">${fmt(h.unrealizedGain)}</td></tr>`).join("")
+      : `<tr><td colspan="5">No open positions</td></tr>`;
+    $("warnings-wrap").classList.toggle("hidden", !s.warnings.length);
+    $("warnings").innerHTML = s.warnings.map((w) => `<li>${w.code}: ${w.message.replace(/</g, "&lt;")}</li>`).join("");
+    const q = query();
+    $("downloads").innerHTML = ["disposals", "journal", "trial-balance", "rollforward", "holdings"]
+      .map((n) => `<a href="/reports/${n}.csv?${q}" download="${n}.csv">${n.replace("-", " ")}.csv</a>`).join("");
+    $("results").classList.remove("hidden");
+  }
+
+  async function load(txText, pricesText) {
+    await fetch("/transactions", { method: "DELETE" });
+    const imp = await post("/transactions/import?wallet=Default", txText);
+    if (pricesText) await post("/prices/import", pricesText);
+    await calculate();
+    const issues = imp.issues.length ? `, ${imp.issues.length} row(s) skipped` : "";
+    status(`Imported ${imp.imported} transaction(s)${issues}.`);
+  }
+
+  $("run").onclick = async () => {
+    try {
+      const tx = $("tx").files[0];
+      if (!tx) return status("Choose a transactions CSV first.");
+      const pr = $("prices").files[0];
+      status("Calculating...");
+      await load(await tx.text(), pr ? await pr.text() : undefined);
+    } catch (e) { status("Error: " + e.message); }
+  };
+
+  $("sample").onclick = async () => {
+    try {
+      status("Loading sample data...");
+      const [tx, pr] = await Promise.all(["transactions", "prices"].map((n) => fetch(`/examples/${n}.csv`).then((r) => r.text())));
+      $("to").value = "2024-12-31";
+      await load(tx, pr);
+    } catch (e) { status("Error: " + e.message); }
+  };
+</script>
+</body>
+</html>
