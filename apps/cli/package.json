@@ -1,0 +1,13 @@
+{
+  "name": "@cryptoledger/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "cryptoledger": "./src/index.ts" },
+  "scripts": { "start": "tsx src/index.ts", "build": "tsc -b" },
+  "dependencies": {
+    "@cryptoledger/core": "workspace:*",
+    "@cryptoledger/importers": "workspace:*",
+    "decimal.js": "^10.6.0"
+  }
+}
