@@ -1,0 +1,10 @@
+Date,Wallet,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Value,Label,Description,TxHash
+2024-01-05 09:00:00,Coinbase,,,10000,USD,,,,,Fund account,
+2024-01-05 10:00:00,Coinbase,4000,USD,0.1,BTC,20,USD,,,Buy BTC,
+2024-02-10 14:00:00,Coinbase,3000,USD,1,ETH,15,USD,,,Buy ETH,
+2024-03-01 12:00:00,Coinbase,0.1,BTC,,,,,,,Send to cold wallet,0xaaa
+2024-03-01 12:20:00,Ledger,,,0.0999,BTC,,,,,Receive from Coinbase,0xaaa
+2024-04-15 08:00:00,Coinbase,,,0.02,ETH,,,62,staking,Staking reward,
+2024-06-20 16:00:00,Coinbase,0.5,ETH,0.02,BTC,,,,,Swap ETH for BTC,
+2024-09-30 11:00:00,Coinbase,0.52,ETH,1250,USD,5,USD,,,Sell ETH,
+2024-11-11 09:30:00,Ledger,0.01,BTC,,,,,850,cost,Paid vendor invoice,
