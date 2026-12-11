@@ -15,6 +15,7 @@ import {
   runLedger,
   trialBalance,
   trialBalanceCsv,
+  walletSummary,
   type Transaction,
 } from "@cryptoledger/core";
 import { parseGenericCsv, parsePricesCsv } from "@cryptoledger/importers";
@@ -46,7 +47,7 @@ export function buildApp(): FastifyInstance {
     const result = runLedger(txs, { baseCurrency: q.base.toUpperCase(), method: q.method, pooling: q.pooling }, prices.lookup);
     const from = q.from ? new Date(q.from) : new Date(0);
     const to = q.to ? new Date(`${q.to}T23:59:59.999Z`) : new Date("9999-12-31");
-    return { result, period: { from, to }, at: q.to ? to : new Date() };
+    return { result, txs, period: { from, to }, at: q.to ? to : new Date() };
   };
 
   app.setErrorHandler((err, _req, reply) => {
@@ -57,8 +58,14 @@ export function buildApp(): FastifyInstance {
 
   // Home page and sample data for the browser UI.
   const asset = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
-  const homePage = asset("../public/index.html");
-  app.get("/", async (_req, reply) => reply.type("text/html; charset=utf-8").send(homePage));
+  const pages: Record<string, string> = {
+    "/": asset("../public/index.html"),
+    "/wallets": asset("../public/wallets.html"),
+  };
+  for (const [path, html] of Object.entries(pages))
+    app.get(path, async (_req, reply) => reply.type("text/html; charset=utf-8").send(html));
+  const theme = asset("../public/theme.css");
+  app.get("/theme.css", async (_req, reply) => reply.type("text/css; charset=utf-8").send(theme));
   const samples: Record<string, string> = {
     "transactions.csv": "../../../examples/transactions.csv",
     "prices.csv": "../../../examples/prices.csv",
@@ -102,6 +109,11 @@ export function buildApp(): FastifyInstance {
       holdings: holdings(result, prices.lookup, at),
       warnings: result.warnings,
     };
+  });
+
+  app.get("/reports/wallets", async (req) => {
+    const { result, txs, period, at } = compute(req.query);
+    return { wallets: walletSummary(result, txs, prices.lookup, at, period) };
   });
 
   const csvReports: Record<string, (c: ReturnType<typeof compute>) => string> = {

@@ -41,7 +41,7 @@ Options: `--method FIFO|LIFO|HIFO`, `--pooling wallet|universal`, `--from/--to Y
 ### API
 
 ```bash
-pnpm api   # open http://127.0.0.1:3000 for the home page
+pnpm api   # open http://127.0.0.1:3000 for the home page, /wallets for the Wallets page
 curl -X POST -H 'content-type: text/csv' --data-binary @examples/transactions.csv localhost:3000/transactions/import
 curl -X POST -H 'content-type: text/csv' --data-binary @examples/prices.csv localhost:3000/prices/import
 curl 'localhost:3000/reports/summary?method=FIFO&to=2024-12-31'

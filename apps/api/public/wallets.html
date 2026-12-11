@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Wallets · Crypto Ledger</title>
+<link rel="stylesheet" href="/theme.css" />
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><div class="logo"></div>Crypto Ledger</a>
+  <nav><a href="/">Home</a><a href="/wallets" class="active">Wallets</a><a href="/#results">Reports</a></nav>
+</header>
+<main>
+  <section class="hero reveal">
+    <h1>Your <span>wallets</span></h1>
+    <p>Every exchange account and wallet from your imported transactions, with what it holds now, its cost basis, unrealized gain, and the gains and income booked in it.</p>
+  </section>
+
+  <section class="card reveal d2">
+    <div class="toolbar">
+      <div><label for="method">Method</label>
+        <select id="method"><option>FIFO</option><option>LIFO</option><option>HIFO</option></select></div>
+      <div><label for="pooling">Pooling</label>
+        <select id="pooling"><option value="wallet">Per wallet</option><option value="universal">Universal</option></select></div>
+      <div><label for="to">Value as of</label><input id="to" type="date" /></div>
+      <button id="refresh"><span class="spinner"></span>Refresh</button>
+    </div>
+    <div id="status" class="status"></div>
+  </section>
+
+  <section id="list" class="grid wallets"></section>
+</main>
+<footer class="reveal d3">Crypto Ledger subledger. Figures are in the base currency.</footer>
+
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const fmt = (v) => (v === undefined || v === null ? "–" : Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const tone = (v) => (v === undefined || v === null ? "" : Number(v) < 0 ? "neg" : "pos");
+
+  try {
+    const saved = JSON.parse(localStorage.getItem("cl-settings") || "{}");
+    for (const k of ["method", "pooling", "to"]) if (saved[k]) $(k).value = saved[k];
+  } catch {}
+
+  function render(wallets) {
+    if (!wallets.length) {
+      $("list").innerHTML = `<div class="card empty" style="grid-column:1/-1">No wallets yet. <a href="/">Import a transactions CSV</a> on the home page, or try the sample data there.</div>`;
+      return;
+    }
+    $("list").innerHTML = wallets.map((w, i) => `
+      <article class="card wallet" style="animation-delay:${i * 0.07}s">
+        <div class="wallet-head">
+          <div class="avatar">${esc(w.wallet.slice(0, 1).toUpperCase())}</div>
+          <div><div class="wallet-name">${esc(w.wallet)}</div>
+          <div class="wallet-sub">${w.transactions} transaction${w.transactions === 1 ? "" : "s"} · ${w.holdings.length} asset${w.holdings.length === 1 ? "" : "s"}</div></div>
+        </div>
+        <div class="kv">
+          <div><div class="label">Market value</div><div class="val">${fmt(w.marketValue)}</div></div>
+          <div><div class="label">Cost basis</div><div class="val">${fmt(w.costBasis)}</div></div>
+          <div><div class="label">Unrealized</div><div class="val ${tone(w.unrealizedGain)}">${fmt(w.unrealizedGain)}</div></div>
+          <div><div class="label">Realized</div><div class="val ${tone(w.realizedGain)}">${fmt(w.realizedGain)}</div></div>
+          <div><div class="label">Income</div><div class="val">${fmt(w.income)}</div></div>
+        </div>
+        ${w.holdings.length ? `<table><thead><tr><th>Asset</th><th>Quantity</th><th>Cost</th><th>Value</th></tr></thead><tbody>${
+          w.holdings.map((h) => `<tr><td>${esc(h.asset)}</td><td>${esc(h.amount)}</td><td>${fmt(h.costBasis)}</td><td>${fmt(h.marketValue)}</td></tr>`).join("")
+        }</tbody></table>` : `<div class="wallet-sub">Nothing held in this wallet now.</div>`}
+      </article>`).join("");
+  }
+
+  async function load() {
+    const btn = $("refresh");
+    btn.disabled = true; btn.classList.add("loading");
+    try {
+      const q = new URLSearchParams({ method: $("method").value, pooling: $("pooling").value });
+      if ($("to").value) q.set("to", $("to").value);
+      try { localStorage.setItem("cl-settings", JSON.stringify({ method: $("method").value, pooling: $("pooling").value, to: $("to").value })); } catch {}
+      const r = await fetch("/reports/wallets?" + q);
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.error || r.statusText);
+      render(body.wallets);
+      $("status").textContent = body.wallets.length ? `${body.wallets.length} wallet${body.wallets.length === 1 ? "" : "s"}` : "";
+    } catch (e) {
+      $("status").textContent = "Error: " + e.message;
+    } finally {
+      btn.disabled = false; btn.classList.remove("loading");
+    }
+  }
+
+  $("refresh").onclick = load;
+  ["method", "pooling", "to"].forEach((id) => $(id).addEventListener("change", load));
+  load();
+}
+</script>
+</body>
+</html>
