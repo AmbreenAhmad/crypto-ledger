@@ -1,0 +1,722 @@
+// Crypto Ledger app: one page per menu item, switched by the address (#dashboard, #wallets, ...).
+// All figures come from the server's accounting engine; this file only shows and edits them.
+"use strict";
+
+// ---------- Helpers ----------
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const num = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
+const usd = (v) => {
+  const n = num(v);
+  if (n === null) return "—";
+  const s = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (n !== 0 && Math.abs(n) < 0.01) return (n < 0 ? "−" : "") + "<$0.01";
+  return (n < 0 ? "−$" : "$") + s;
+};
+const qty = (v) => {
+  const n = num(v);
+  if (n === null) return "—";
+  return n.toLocaleString("en-US", { maximumFractionDigits: 8 });
+};
+const price = (v) => {
+  const n = num(v);
+  if (n === null) return "—";
+  return "$" + n.toLocaleString("en-US", n < 1 ? { maximumSignificantDigits: 4 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+};
+const tone = (v) => (num(v) === null ? "" : num(v) < 0 ? "neg" : num(v) > 0 ? "pos" : "");
+const day = (iso) => (iso ? iso.slice(0, 10) : "");
+const dt = (iso) => (iso ? iso.slice(0, 16).replace("T", " ") : "");
+const short = (s, n = 6) => (s && s.length > n * 2 + 3 ? `${s.slice(0, n)}…${s.slice(-4)}` : s || "");
+const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
+const TYPE_NAMES = {
+  buy: "Buy", sell: "Sell", trade: "Trade", deposit: "Deposit", withdrawal: "Withdrawal", fiat_deposit: "Cash in",
+  fiat_withdrawal: "Cash out", income: "Income", transfer: "Transfer", transfer_in: "Transfer in", transfer_out: "Transfer out",
+  gift_out: "Gift out", lost: "Lost", cost: "Payment", fee_only: "Fee", unknown: "Unknown",
+};
+const WALLET_TYPE_NAMES = { hot: "Hot Wallet", cold: "Cold Storage", exchange: "Exchange", bank: "Bank Account", custodian: "Custodian" };
+
+async function api(method, url, body, type = "application/json") {
+  const saving = method !== "GET";
+  if (saving) setSaved("busy");
+  const res = await fetch(url, {
+    method,
+    headers: body === undefined ? {} : { "content-type": type },
+    body: body === undefined ? undefined : type === "application/json" ? JSON.stringify(body) : body,
+  });
+  const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
+  if (!res.ok) {
+    if (saving) setSaved("err");
+    throw new Error(data?.error || `Request failed (${res.status})`);
+  }
+  if (saving) setSaved("ok");
+  return data;
+}
+function setSaved(state) {
+  const el = $("#saved");
+  el.className = "saved" + (state === "busy" ? " busy" : state === "err" ? " err" : "");
+  el.innerHTML = `<span class="dot"></span>${state === "busy" ? "Saving…" : state === "err" ? "Not saved" : "Saved"}`;
+}
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), 4500);
+}
+
+// ---------- Modal and menus ----------
+function modal(title, bodyHtml, { okText = "Save", onOk, danger = false, cancelText = "Cancel", extra = "" } = {}) {
+  const root = $("#modal-root");
+  root.innerHTML = `<div class="modal-bg"><div class="modal" role="dialog" aria-label="${esc(title)}">
+    <div class="modal-h"><h3>${esc(title)}</h3><button class="bt bt-g bt-sm" data-x>✕</button></div>
+    <form id="mform">${bodyHtml}<div id="merr"></div>
+    <div class="modal-f">${extra}<button type="button" class="bt bt-g" data-x>${esc(cancelText)}</button>
+    ${onOk ? `<button type="submit" class="bt ${danger ? "bt-danger" : ""}">${esc(okText)}</button>` : ""}</div></form></div></div>`;
+  const close = () => (root.innerHTML = "");
+  root.querySelectorAll("[data-x]").forEach((b) => (b.onclick = close));
+  $(".modal-bg", root).onclick = (e) => {
+    if (e.target.classList.contains("modal-bg")) close();
+  };
+  $("#mform").onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const keep = await onOk(new FormData(e.target), e.submitter);
+      if (keep !== true) close();
+    } catch (err) {
+      $("#merr").innerHTML = `<div class="err-box">${esc(err.message)}</div>`;
+    }
+  };
+  const first = root.querySelector("input,select,textarea");
+  if (first) first.focus();
+  return { close, root };
+}
+const closeModal = () => ($("#modal-root").innerHTML = "");
+
+function openMenu(anchor, sections) {
+  closeMenus();
+  const m = document.createElement("div");
+  m.className = "menu";
+  m.innerHTML = sections
+    .map((s) => (s.head ? `<div class="mh">${esc(s.head)}</div>` : "") + s.items.map((it, i) => `<button data-i="${s.head}|${i}">${esc(it[0])}</button>`).join(""))
+    .join("");
+  document.body.appendChild(m);
+  const r = anchor.getBoundingClientRect();
+  m.style.top = `${r.bottom + window.scrollY + 4}px`;
+  m.style.left = `${Math.max(8, Math.min(r.left + window.scrollX, window.innerWidth - m.offsetWidth - 12))}px`;
+  if (r.bottom + m.offsetHeight > window.innerHeight) m.style.top = `${r.top + window.scrollY - m.offsetHeight - 4}px`;
+  m.onclick = (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const [head, i] = b.dataset.i.split("|");
+    const sec = sections.find((s) => String(s.head) === head);
+    closeMenus();
+    sec.items[Number(i)][1]();
+  };
+  setTimeout(() => document.addEventListener("click", closeMenus, { once: true }), 0);
+}
+function closeMenus() {
+  document.querySelectorAll(".menu").forEach((m) => m.remove());
+}
+
+function pickFile(accept = ".csv,text/csv") {
+  return new Promise((resolve) => {
+    const i = document.createElement("input");
+    i.type = "file";
+    i.accept = accept;
+    i.onchange = () => resolve(i.files[0] || null);
+    i.click();
+  });
+}
+
+// ---------- App state and routing ----------
+const S = { state: null, view: "dashboard", tx: { rows: [], tab: "all", search: "", asset: "", wallet: "", selected: new Set() }, dash: { by: "asset" } };
+const VIEWS = {
+  dashboard: ["Dashboard", renderDashboard],
+  wallets: ["Wallet/Bank Connection", renderWallets],
+  transactions: ["Transactions", renderTransactions],
+  contacts: ["Contacts", renderContacts],
+  categories: ["Categories", renderCategories],
+  reports: ["Reports", soon(2, "Reports", "View by Full Portfolio, Per Wallet or Per Asset Group, with From and To dates", [
+    "Balance Report: Total Market Value, Period Transactions, Tokens, Reconciliation; Ending = Opening + Inflows − Outflows + Transfers In − Transfers Out − Fees",
+    "Balance Sheet", "Profit & Loss", "Trial Balance & Ledger", "Journal Entry Report", "Categorized Transactions",
+    "Balance CSV and Transactions CSV downloads"])],
+  tax: ["Tax Engine", soon(2, "Tax Engine", "Method · Jurisdiction · Year, with FIFO, LIFO, HIFO buttons", [
+    "Short-Term Gains, Short-Term Losses, Long-Term Gains, Long-Term Losses",
+    "Summary: Capital Gains Summary (Total Proceeds, Total Cost Basis, Net Realized P&L, Disposals by Month)",
+    "Disposals", "Open Lots", "Wash Sales (info)"])],
+  journal: ["Journal Entries", soon(2, "Journal Entries (Double-Entry)", "Entry count, total debits and credits, BALANCED check", ["By Date (Chronological)", "By GL Account"])],
+  reconciliation: ["Reconciliation", soon(3, "Reconciliation Engine", "The books against balances you record from statements or explorers", [
+    "As of date, + Record External Balance, Run Reconciliation", "By asset: recorded external balances",
+    "Results: Asset, Internal, External, Diff, %, Source, Status"])],
+  prices: ["Prices", soon(3, "Prices", "Recorded prices with source and date", ["Import CSV Prices, + Record Price", "One card per token", "Price History", "Recorded Prices table: Date, Price, Source"])],
+  defi: ["DeFi Positions", soon(4, "DeFi Positions", "Positions held in lending, staking and liquidity protocols", [
+    "Assets in DeFi, Borrowed, Net position, Unclaimed rewards", "One block per protocol", "Tie-out by asset", "Imports (with a template)"])],
+  audit: ["Audit Trail", soon(3, "Audit Trail & Snapshots", "Every change to the books, with when and what", ["Take Snapshot", "Table: Timestamp, Action, Entity, Details"])],
+  integrations: ["Integrations", soon(4, "Integrations & Exports", "Previews only, nothing is sent anywhere", ["QuickBooks", "NetSuite", "API Spec", "Webhooks"])],
+  database: ["Database", soon(3, "Database Management", "Where your books are saved and how to back them up", [
+    "Storage Engine, Auto-Save, Total Records, Data Size", "Data Tables", "Backup & Restore: download, restore, undo restore, export CSV", "Danger Zone", "Activity Log"])],
+  settings: ["Settings", soon(3, "Settings", "How the books are calculated and shown", [
+    "Tax Configuration: Cost Basis Method, Jurisdiction, Tax Year, Base Currency", "Appearance: system, light or dark", "Labels", "Contacts", "Data Summary"])],
+};
+
+async function loadState() {
+  S.state = await api("GET", "/api/state");
+  const s = S.state.settings;
+  $("#tb-meta").textContent = `${s.method} · ${s.jurisdiction} · ${s.baseCurrency}`;
+  renderCloseStrip(S.state.leftToClose);
+}
+
+function renderCloseStrip(c) {
+  const item = (n, text, color, go) =>
+    `<button class="cs-i" data-go="${go}"><span class="cs-d" style="background:${color}"></span><b>${n.toLocaleString()}</b> ${text}</button>`;
+  $("#close-strip").innerHTML =
+    `<span class="lbl">Left to close</span>` +
+    item(c.priceNeeded, "price needed", c.priceNeeded ? "var(--yel)" : "var(--grn)", "transactions:price") +
+    item(c.toCategorise, "to categorise", c.toCategorise ? "var(--yel)" : "var(--grn)", "transactions:uncat") +
+    item(c.toReview, "to review", c.toReview ? "var(--red)" : "var(--grn)", "transactions:review") +
+    `<button class="cs-i" data-go="reconciliation"><span class="cs-d" style="background:var(--muted)"></span>Reconciliation not run</button>`;
+  $("#close-strip").querySelectorAll("[data-go]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const [v, tab] = b.dataset.go.split(":");
+        if (tab) S.tx.tab = tab;
+        go(v);
+      }),
+  );
+}
+
+function go(view) {
+  if (location.hash.slice(1) === view) route();
+  else location.hash = view;
+}
+
+async function route() {
+  const view = VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : "dashboard";
+  S.view = view;
+  document.querySelectorAll(".sb-item").forEach((a) => a.classList.toggle("act", a.dataset.view === view));
+  $("#tb-title").textContent = VIEWS[view][0];
+  $("#tb-center").innerHTML = "";
+  closeDrawer();
+  $("#bulk-bar").hidden = true;
+  closeMenus();
+  closeModal();
+  const ct = $("#content");
+  try {
+    await loadState();
+    await VIEWS[view][1](ct);
+  } catch (e) {
+    ct.innerHTML = `<div class="card"><h3>Something went wrong</h3><div class="err-box">${esc(e.message)}</div><p class="tm">Check that the app is still running (pnpm api), then reload the page.</p></div>`;
+  }
+}
+async function refresh() {
+  await route();
+}
+
+// ---------- Coming-soon pages ----------
+function soon(step, heading, sub, items) {
+  return (ct) => {
+    ct.innerHTML = `<div class="ph"><div><h2>${esc(heading)}</h2><div class="sub">${esc(sub)}</div></div></div>
+      <div class="card soon"><h3>Coming in step ${step}</h3><div class="sub">This page will have:</div>
+      <ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>`;
+  };
+}
+
+// ---------- Dashboard ----------
+async function renderDashboard(ct) {
+  const d = await api("GET", "/api/dashboard");
+  const t = d.tiles;
+  if (!t.transactions && !S.state.wallets.length) {
+    ct.innerHTML = `<div class="card empty"><h3>Your books are empty</h3>
+      <p>Add a wallet or bank connection, import a transactions CSV, or load the sample data to look around.</p>
+      <button class="bt" id="e-w">+ Add Connection</button><button class="bt bt-g" id="e-i">⬆ Import transactions CSV</button><button class="bt bt-g" id="e-s">Load sample data</button></div>`;
+    $("#e-w").onclick = () => showWalletForm();
+    $("#e-i").onclick = importTransactionsCsv;
+    $("#e-s").onclick = loadSample;
+    return;
+  }
+  const tile = (l, v, s, cls = "") => `<div class="tile"><div class="st-l">${l}</div><div class="st-v ${cls}">${v}</div><div class="st-s">${s}</div></div>`;
+  const unpriced = t.unpricedAssets.length ? ` · ${t.unpricedAssets.length} not priced` : "";
+  const maxTx = Math.max(1, ...d.distribution.map((x) => x.transactions));
+  const byAsset = d.holdingsByAsset.length
+    ? `<table><thead><tr><th>Asset</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Value</th><th class="r">P&L</th><th class="r">%</th></tr></thead><tbody>
+      ${d.holdingsByAsset.map((h) => `<tr><td><b>${esc(h.asset)}</b></td><td class="r">${qty(h.amount)}</td>
+        <td class="r">${h.price ? `${price(h.price)}<div class="tm" style="font-size:11px">${esc(h.priceDate)}</div>` : `<span class="warn">not priced</span>`}</td>
+        <td class="r">${usd(h.value)}</td><td class="r ${tone(h.unrealized)}">${usd(h.unrealized)}</td><td class="r">${h.share ? h.share + "%" : "—"}</td></tr>`).join("")}
+      </tbody></table>`
+    : `<div class="empty">No holdings yet.</div>`;
+  const byWallet = d.holdingsByWallet.length
+    ? `<table><thead><tr><th>Wallet</th><th>Asset</th><th class="r">Qty</th><th class="r">Value</th><th class="r">P&L</th></tr></thead><tbody>
+      ${d.holdingsByWallet.flatMap((w) => w.holdings.map((h, i) => `<tr><td>${i ? "" : `<b>${esc(w.wallet)}</b>`}</td><td>${esc(h.asset)}</td><td class="r">${qty(h.amount)}</td><td class="r">${usd(h.value)}</td><td class="r ${tone(h.unrealized)}">${usd(h.unrealized)}</td></tr>`)).join("")}
+      </tbody></table>`
+    : `<div class="empty">No holdings yet.</div>`;
+  const tx = d.taxSummary;
+  ct.innerHTML = `
+    <div class="tiles">
+      ${tile("Total Portfolio", usd(t.totalPortfolio), `<span class="${tone(t.unrealized)}">${num(t.unrealized) >= 0 ? "▲" : "▼"} ${usd(t.unrealized)} unrealized</span>${esc(unpriced)}`)}
+      ${tile("DeFi (net)", "—", "Comes with DeFi Positions (step 4)")}
+      ${tile("Realized P&L · all time", usd(t.realized), `${plural(t.disposals, "disposal")} (${esc(S.state.settings.method)})`, tone(t.realized))}
+      ${tile("Transactions", t.transactions.toLocaleString(), plural(t.connections, "connection"))}
+      ${tile("Total Fees", usd(t.totalFees), "All time")}
+    </div>
+    <div class="grid" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start">
+      <div class="card"><div class="card-h"><div><h3>Holdings by Asset</h3><div class="sub">Current positions at market (latest recorded price)</div></div>
+        <div><button class="bt bt-g bt-sm ${S.dash.by === "asset" ? "on" : ""}" data-by="asset">By asset</button>
+        <button class="bt bt-g bt-sm ${S.dash.by === "wallet" ? "on" : ""}" data-by="wallet">By wallet & token</button></div></div>
+        <div class="tw">${S.dash.by === "asset" ? byAsset : byWallet}</div></div>
+      <div>
+        <div class="card"><h3>Connection Distribution</h3><div class="sub">Transactions per wallet or bank</div>
+          ${d.distribution.length ? d.distribution.map((w) => `<div style="margin:8px 0"><div style="display:flex;justify-content:space-between"><span>${esc(w.wallet)}</span><span class="tm">${plural(w.transactions, "txn")}</span></div>
+            <div class="bar"><i style="width:${(w.transactions / maxTx) * 100}%;background:${esc(w.color)}"></i></div></div>`).join("") : `<div class="tm">No connections yet.</div>`}
+        </div>
+        <div class="card"><h3>Tax Summary (${tx.year})</h3>
+          <div class="status-list">
+            <div><span>Short-term gains</span><span class="pos">${usd(tx.shortTermGains)}</span></div>
+            <div><span>Short-term losses</span><span class="neg">${usd(tx.shortTermLosses)}</span></div>
+            <div><span>Long-term gains</span><span class="pos">${usd(tx.longTermGains)}</span></div>
+            <div><span>Long-term losses</span><span class="neg">${usd(tx.longTermLosses)}</span></div>
+            <div><b>Net P&L</b><b class="${tone(tx.net)}">${usd(tx.net)}</b></div>
+          </div></div>
+        <div class="card"><h3>System Status</h3>
+          <div class="status-list">
+            <div><span>Audit Log</span><span class="tm">${plural(d.status.auditEntries, "entry").replace("entrys", "entries")}</span></div>
+            <div><span>Prices</span><span class="tm">${plural(d.status.recordedPrices, "recorded price")}</span></div>
+            <div><span>Tax Engine</span><span class="tm">${esc(d.status.method)}</span></div>
+            <div><span>Engine warnings</span><span class="${d.status.warnings ? "warn" : "tm"}">${d.status.warnings}</span></div>
+            <div><span>Reconciliation</span><span class="tm">${esc(d.status.reconciliation)}</span></div>
+          </div></div>
+      </div>
+    </div>`;
+  ct.querySelectorAll("[data-by]").forEach((b) => (b.onclick = () => ((S.dash.by = b.dataset.by), renderDashboard(ct))));
+}
+
+// ---------- Wallet/Bank Connection ----------
+async function renderWallets(ct) {
+  const ws = S.state.wallets;
+  const counts = {};
+  const tx = await api("GET", "/api/transactions");
+  for (const r of tx.rows) counts[r.wallet] = (counts[r.wallet] || 0) + 1;
+  ct.innerHTML = `<div class="ph"><div><h2>Wallet/Bank Connection Management</h2><div class="sub">${plural(ws.length, "connection")} configured</div></div>
+    <div class="acts"><button class="bt bt-g" id="w-imp">⬆ Import transactions CSV</button><button class="bt" id="w-add">+ Add Connection</button></div></div>
+    ${ws.length ? `<div class="wallets">${ws.map((w, i) => `<div class="wcard" style="--c:${esc(w.color)};animation-delay:${i * 0.04}s">
+        <div style="display:flex;justify-content:space-between;align-items:center"><span class="wn">${esc(w.name)}</span><span class="chip pink">${esc(WALLET_TYPE_NAMES[w.type] || w.type)}</span></div>
+        <div class="kv"><span>Account ID</span><span class="mono">${esc(w.accountId)}</span>
+          <span>Address</span><span class="mono" title="${esc(w.address)}">${w.address ? esc(short(w.address)) : "—"}</span>
+          <span>Network</span><span>${esc(w.network)}</span>
+          <span>Transactions</span><span>${(counts[w.name] || 0).toLocaleString()}</span></div>
+        <div class="acts"><button class="bt bt-g bt-sm" data-tx="${esc(w.name)}">View transactions</button><button class="bt bt-g bt-sm" data-edit="${esc(w.id)}">Edit</button><button class="bt bt-g bt-sm" data-del="${esc(w.id)}">Delete</button></div>
+      </div>`).join("")}</div>`
+      : `<div class="card empty"><h3>No connections yet</h3><p>Add each wallet, exchange account or bank account you hold crypto or cash in.<br>Importing a transactions CSV also adds the wallets it names.</p>
+        <button class="bt" id="w-add2">+ Add Connection</button></div>`}`;
+  $("#w-add").onclick = () => showWalletForm();
+  $("#w-imp").onclick = importTransactionsCsv;
+  if ($("#w-add2")) $("#w-add2").onclick = () => showWalletForm();
+  ct.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => showWalletForm(ws.find((w) => w.id === b.dataset.edit))));
+  ct.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => deleteWallet(ws.find((w) => w.id === b.dataset.del), counts)));
+  ct.querySelectorAll("[data-tx]").forEach((b) => (b.onclick = () => ((S.tx.wallet = b.dataset.tx), (S.tx.tab = "all"), go("transactions"))));
+}
+
+function showWalletForm(w) {
+  const o = S.state.options;
+  const opt = (list, cur, names = {}) => list.map((v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(names[v] || v)}</option>`).join("");
+  modal(
+    w ? "Edit Wallet/Bank Connection" : "Add Wallet/Bank Connection",
+    `<label>Connection Name</label><input name="name" required maxlength="80" value="${esc(w?.name)}" placeholder="e.g. Coinbase, Ledger Nano, Chase checking" />
+     <div class="row2"><div><label>Type</label><select name="type">${opt(o.walletTypes, w?.type, WALLET_TYPE_NAMES)}</select></div>
+     <div><label>Network</label><select name="network">${opt(o.networks, w?.network || "Ethereum")}</select></div></div>
+     <label>Address</label><input name="address" maxlength="200" value="${esc(w?.address)}" placeholder="Public address or account number (optional)" />
+     <label>Color</label><input name="color" type="color" value="${esc(w?.color || "#ff69b4")}" style="height:38px;padding:3px" />`,
+    {
+      okText: w ? "Save" : "Add Connection",
+      onOk: async (f) => {
+        const body = Object.fromEntries(f);
+        await api(w ? "PUT" : "POST", w ? `/api/wallets/${w.id}` : "/api/wallets", body);
+        toast(w ? "Connection saved" : `Added "${body.name}"`);
+        refresh();
+      },
+    },
+  );
+}
+
+function deleteWallet(w, counts) {
+  const n = counts[w.name] || 0;
+  modal("Delete wallet?", `<p>This removes <b>${esc(w.name)}</b> from your connections.</p>`, {
+    okText: "Continue",
+    danger: true,
+    onOk: async () => {
+      if (!n) {
+        await api("DELETE", `/api/wallets/${w.id}?withTransactions=false`);
+        toast(`Deleted "${w.name}"`);
+        return refresh();
+      }
+      setTimeout(() =>
+        modal("Delete its transactions too?", `<p><b>${esc(w.name)}</b> has ${plural(n, "transaction")}.</p>
+          <p class="tm">Delete them too, or keep them in your books (they stay listed under the old wallet name).</p>`, {
+          okText: `Delete ${plural(n, "transaction")}`,
+          danger: true,
+          extra: `<button type="button" class="bt bt-g" id="keep">Keep transactions</button>`,
+          onOk: async () => {
+            await api("DELETE", `/api/wallets/${w.id}?withTransactions=true`);
+            toast(`Deleted "${w.name}" and ${plural(n, "transaction")}`);
+            refresh();
+          },
+        }) && ($("#keep").onclick = async () => {
+          closeModal();
+          await api("DELETE", `/api/wallets/${w.id}?withTransactions=false`);
+          toast(`Deleted "${w.name}"; kept its transactions`);
+          refresh();
+        }),
+      );
+    },
+  });
+}
+
+// ---------- Imports ----------
+async function importTransactionsCsv() {
+  const f = await pickFile();
+  if (!f) return;
+  const r = await api("POST", "/api/transactions/import", await f.text(), "text/csv");
+  if (r.issues.length)
+    return modal("Nothing was imported", `<p>Fix these rows in <b>${esc(f.name)}</b> and import the file again. A file with any problem imports nothing, so your books never hold half a file.</p>
+      <div class="err-box">${r.issues.slice(0, 50).map((i) => `Row ${i.row}: ${esc(i.message)}`).join("\n")}${r.issues.length > 50 ? `\n…and ${r.issues.length - 50} more` : ""}</div>`, { cancelText: "Close" });
+  toast(`Imported ${plural(r.imported, "transaction")} from ${f.name}`);
+  go("transactions");
+}
+async function importPricesCsv() {
+  const f = await pickFile();
+  if (!f) return;
+  const r = await api("POST", "/api/prices/import", await f.text(), "text/csv");
+  if (r.issues.length)
+    return modal("Nothing was imported", `<p>Fix these rows in <b>${esc(f.name)}</b> (columns Asset, Date as YYYY-MM-DD, Price) and import again.</p>
+      <div class="err-box">${r.issues.slice(0, 50).map((i) => `Row ${i.row}: ${esc(i.message)}`).join("\n")}</div>`, { cancelText: "Close" });
+  toast(`Imported ${plural(r.imported, "price")} from ${f.name}`);
+  refresh();
+}
+async function loadSample() {
+  try {
+    const r = await api("POST", "/api/sample");
+    toast(`Loaded ${plural(r.transactions, "sample transaction")} and ${plural(r.prices, "price")}`);
+    go("dashboard");
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+// ---------- Transactions ----------
+const TABS = [
+  ["all", "All", () => true],
+  ["uncat", "Uncategorized", (r) => !r.status.categorized],
+  ["cat", "Categorized", (r) => r.status.categorized],
+  ["price", "Price needed", (r) => r.status.priceNeeded],
+  ["review", "To review", (r) => r.status.review],
+];
+function txMatches(r) {
+  const s = S.tx.search.trim().toLowerCase();
+  if (S.tx.asset && ![r.sent?.asset, r.received?.asset, r.fee?.asset].includes(S.tx.asset)) return false;
+  if (S.tx.wallet && r.wallet !== S.tx.wallet) return false;
+  if (!s) return true;
+  const hay = [r.date, r.type, TYPE_NAMES[r.type], r.wallet, r.sent?.asset, r.received?.asset, r.sent?.amount, r.received?.amount,
+    r.label, r.category, accountName(r.category), contactName(r.contactId), r.description, r.txHash, r.source].join(" ").toLowerCase();
+  return s.split(/\s+/).every((w) => hay.includes(w));
+}
+const accountName = (code) => S.state.accounts.find((a) => a.code === code)?.name || "";
+const contactName = (id) => S.state.contacts.find((c) => c.id === id)?.name || "";
+
+async function renderTransactions(ct) {
+  const data = await api("GET", "/api/transactions");
+  S.tx.rows = data.rows;
+  const ids = new Set(S.tx.rows.map((r) => r.id));
+  S.tx.selected = new Set([...S.tx.selected].filter((id) => ids.has(id)));
+  $("#tb-center").innerHTML = `<input class="search" id="tx-search" placeholder="🔍 Search date, asset, wallet, hash, note…" value="${esc(S.tx.search)}" />
+    <button class="bt bt-g" id="tx-more">⚡ More Actions ▾</button><button class="bt" id="tx-add">+ Add Transaction</button>`;
+  $("#tx-search").oninput = (e) => ((S.tx.search = e.target.value), drawTxTable());
+  $("#tx-add").onclick = () => showTxForm();
+  $("#tx-more").onclick = (e) => {
+    e.stopPropagation();
+    openMenu(e.currentTarget, [
+      { head: "Import", items: [["⬆ Import transactions CSV", importTransactionsCsv], ["⬆ Import prices CSV", importPricesCsv], ["⬇ Download the CSV template", () => (location.href = "/examples/transactions.csv")]] },
+      { head: "Export", items: [["↓ Export CSV", () => (location.href = "/api/transactions.csv")]] },
+      ...(S.tx.rows.length ? [] : [{ head: "Try it", items: [["Load sample data", loadSample]] }]),
+    ]);
+  };
+  const assets = [...new Set(S.tx.rows.flatMap((r) => [r.sent?.asset, r.received?.asset, r.fee?.asset]).filter(Boolean))].sort();
+  ct.innerHTML = `<div class="tabs" id="tx-tabs"></div>
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
+      <select id="tx-asset" style="width:auto"><option value="">All tokens</option>${assets.map((a) => `<option ${a === S.tx.asset ? "selected" : ""}>${esc(a)}</option>`).join("")}</select>
+      <select id="tx-wallet" style="width:auto"><option value="">All wallets</option>${S.state.wallets.map((w) => `<option ${w.name === S.tx.wallet ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select>
+      <button class="bt bt-g bt-sm" id="tx-clear">Clear filters</button><span class="tm" id="tx-count"></span></div>
+    <div class="card" style="padding:0"><div class="tw" id="tx-table"></div></div>`;
+  $("#tx-asset").onchange = (e) => ((S.tx.asset = e.target.value), drawTxTable());
+  $("#tx-wallet").onchange = (e) => ((S.tx.wallet = e.target.value), drawTxTable());
+  $("#tx-clear").onclick = () => {
+    Object.assign(S.tx, { search: "", asset: "", wallet: "" });
+    renderTransactions(ct);
+  };
+  drawTxTable();
+}
+
+function drawTxTable() {
+  const base = S.tx.rows.filter(txMatches);
+  $("#tx-tabs").innerHTML = TABS.map(([k, name, f]) => `<button class="tab ${S.tx.tab === k ? "act" : ""}" data-tab="${k}">${name} (${base.filter(f).length})</button>`).join("");
+  $("#tx-tabs").querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => ((S.tx.tab = b.dataset.tab), drawTxTable())));
+  const rows = base.filter(TABS.find((t) => t[0] === S.tx.tab)[2]);
+  S.tx.visible = rows;
+  $("#tx-count").textContent = `${plural(rows.length, "transaction")} shown`;
+  const leg = (a, sign) => (a ? `<div class="${sign > 0 ? "pos" : "neg"}">${sign > 0 ? "+" : "−"}${qty(a.amount)} ${esc(a.asset)}</div>` : "");
+  if (!S.tx.rows.length) {
+    $("#tx-table").innerHTML = `<div class="empty"><h3>No transactions yet</h3><p>Add wallets on the Wallet/Bank Connection page, import a CSV, or try the sample data.</p>
+      <button class="bt" onclick="go('wallets')">Wallet/Bank Connection</button><button class="bt bt-g" id="t-i">⬆ Import transactions CSV</button><button class="bt bt-g" id="t-s">Load sample data</button></div>`;
+    $("#t-i").onclick = importTransactionsCsv;
+    $("#t-s").onclick = loadSample;
+    updateBulkBar();
+    return;
+  }
+  const allSel = rows.length && rows.every((r) => S.tx.selected.has(r.id));
+  $("#tx-table").innerHTML = rows.length
+    ? `<table><thead><tr><th><input type="checkbox" id="sel-all" ${allSel ? "checked" : ""} style="width:auto" /></th><th>Date</th><th>Type</th><th>Txn Hash</th><th>Asset</th><th>Wallet/Bank</th>
+      <th class="r">Amount (token units)</th><th class="r">Running Balance</th><th class="r">Price</th><th class="r">Value</th><th class="r">Fee</th><th>Label</th><th>Category</th><th>Source</th><th></th></tr></thead>
+      <tbody>${rows.map((r) => `<tr class="clk ${S.tx.selected.has(r.id) ? "sel" : ""}" data-id="${esc(r.id)}">
+        <td><input type="checkbox" data-sel="${esc(r.id)}" ${S.tx.selected.has(r.id) ? "checked" : ""} style="width:auto" /></td>
+        <td class="mono">${esc(dt(r.date))}</td>
+        <td><span class="chip">${esc(TYPE_NAMES[r.type] || r.type)}</span>${r.status.priceNeeded ? ` <span class="chip yel">price needed</span>` : ""}${r.status.review ? ` <span class="chip red">review</span>` : ""}</td>
+        <td class="mono" title="${esc(r.txHash)}">${esc(short(r.txHash || "", 5)) || "—"}</td>
+        <td><b>${esc(r.asset)}</b></td><td>${esc(r.wallet)}</td>
+        <td class="r">${leg(r.sent, -1)}${leg(r.received, 1)}</td>
+        <td class="r">${qty(r.runningBalance)}</td>
+        <td class="r">${price(r.price)}</td><td class="r">${usd(r.value)}</td>
+        <td class="r">${r.fee ? `${qty(r.fee.amount)} ${esc(r.fee.asset)}${r.feeValue && r.fee.asset !== S.state.settings.baseCurrency ? `<div class="tm">${usd(r.feeValue)}</div>` : ""}` : "—"}</td>
+        <td>${r.label ? `<span class="chip pink">${esc(r.label)}</span>` : ""}</td>
+        <td>${r.category ? `<span class="chip grn" title="${esc(accountName(r.category))}">${esc(r.category)}</span>` : `<span class="tm">—</span>`}</td>
+        <td class="tm">${esc(r.source)}</td>
+        <td style="white-space:nowrap"><button class="bt bt-g bt-sm" data-ed="${esc(r.id)}" title="Edit">✎</button><button class="bt bt-g bt-sm" data-rm="${esc(r.id)}" title="Delete">✕</button></td>
+      </tr>`).join("")}</tbody></table>`
+    : `<div class="empty">Nothing matches these filters.</div>`;
+  const tb = $("#tx-table");
+  tb.onclick = (e) => {
+    const sel = e.target.closest("[data-sel]");
+    if (sel) {
+      sel.checked ? S.tx.selected.add(sel.dataset.sel) : S.tx.selected.delete(sel.dataset.sel);
+      sel.closest("tr").classList.toggle("sel", sel.checked);
+      return updateBulkBar();
+    }
+    if (e.target.id === "sel-all") {
+      rows.forEach((r) => (e.target.checked ? S.tx.selected.add(r.id) : S.tx.selected.delete(r.id)));
+      return drawTxTable();
+    }
+    const ed = e.target.closest("[data-ed]");
+    if (ed) return showTxForm(S.tx.rows.find((r) => r.id === ed.dataset.ed));
+    const rm = e.target.closest("[data-rm]");
+    if (rm) return confirmDelete([rm.dataset.rm]);
+    const tr = e.target.closest("tr[data-id]");
+    if (tr) showTxDrawer(tr.dataset.id);
+  };
+  updateBulkBar();
+}
+
+function closeDrawer() {
+  $("#drawer").hidden = true;
+  document.body.classList.remove("drawer-open");
+}
+function showTxDrawer(id) {
+  const r = S.tx.rows.find((x) => x.id === id);
+  if (!r) return;
+  const d = $("#drawer");
+  const leg = (a) => (a ? `${qty(a.amount)} ${esc(a.asset)}` : "—");
+  d.hidden = false;
+  document.body.classList.add("drawer-open");
+  d.innerHTML = `<div class="modal-h"><h3>${esc(TYPE_NAMES[r.type] || r.type)} · ${esc(day(r.date))}</h3><button class="bt bt-g bt-sm" id="dr-x">✕</button></div>
+    <p class="tm" style="margin-top:0">${esc(r.description || "No description")}</p>
+    ${r.warnings.length ? `<div class="err-box" style="border-color:var(--yel);color:var(--yel);background:rgba(255,212,121,.08)">${r.warnings.map(esc).join("\n")}</div>` : ""}
+    <h4>Details</h4>
+    <dl><dt>Date (UTC)</dt><dd class="mono">${esc(dt(r.date))}</dd><dt>Wallet/Bank</dt><dd>${esc(r.wallet)}</dd>
+    <dt>Sent</dt><dd>${leg(r.sent)}</dd><dt>Received</dt><dd>${leg(r.received)}</dd><dt>Fee</dt><dd>${leg(r.fee)}${r.feeValue ? ` (${usd(r.feeValue)})` : ""}</dd>
+    <dt>Price</dt><dd>${price(r.price)}</dd><dt>Value</dt><dd>${usd(r.value)}</dd><dt>Running balance</dt><dd>${qty(r.runningBalance)} ${esc(r.asset)}</dd>
+    <dt>Txn hash</dt><dd class="mono">${esc(r.txHash || "—")}</dd><dt>Source</dt><dd>${esc(r.source)}</dd></dl>
+    <h4>Categorise</h4>
+    <dl><dt>Category</dt><dd>${r.category ? `${esc(r.category)} ${esc(accountName(r.category))}` : `<span class="warn">Uncategorized</span>`}</dd>
+    <dt>Label</dt><dd>${esc(r.label || "—")}</dd><dt>Contact</dt><dd>${esc(contactName(r.contactId) || "—")}</dd></dl>
+    <div style="display:flex;gap:8px;margin-top:14px"><button class="bt" id="dr-ed">Edit</button><button class="bt bt-g" id="dr-rm">Delete</button></div>`;
+  $("#dr-x").onclick = closeDrawer;
+  $("#dr-ed").onclick = () => showTxForm(r);
+  $("#dr-rm").onclick = () => confirmDelete([r.id]);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeDrawer();
+    closeMenus();
+    closeModal();
+  }
+});
+
+function showTxForm(r) {
+  const st = S.state;
+  if (!st.wallets.length) return modal("Add a wallet first", `<p>Every transaction belongs to a wallet or bank connection. Add one on the Wallet/Bank Connection page first.</p>`, { okText: "Add Connection", onOk: () => setTimeout(() => showWalletForm()) });
+  const legRow = (name, a, label) => `<div class="row3"><div><label>${label} amount</label><input name="${name}Amount" inputmode="decimal" value="${esc(a?.amount)}" placeholder="0.00" /></div>
+    <div><label>${label} currency</label><input name="${name}Asset" value="${esc(a?.asset)}" placeholder="BTC, ETH, USD…" /></div></div>`;
+  const local = r ? r.date.slice(0, 16) : new Date().toISOString().slice(0, 16);
+  modal(
+    r ? "Edit Transaction" : "Add Transaction",
+    `<div class="row2"><div><label>Date and time (UTC)</label><input name="date" type="datetime-local" required value="${esc(local)}" /></div>
+     <div><label>Wallet/Bank</label><select name="wallet">${st.wallets.map((w) => `<option ${w.name === (r?.wallet || S.tx.wallet) ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select></div></div>
+     ${legRow("sent", r?.sent, "Sent")}${legRow("received", r?.received, "Received")}${legRow("fee", r?.fee, "Fee")}
+     <div class="row2"><div><label>Value in ${esc(st.settings.baseCurrency)} (optional)</label><input name="value" inputmode="decimal" value="${esc(r?.storedValue)}" placeholder="Market value if known" /></div>
+     <div><label>Label</label><select name="label"><option value="">None</option>${st.options.labels.map((l) => `<option ${l === r?.label ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div></div>
+     <div class="row2"><div><label>Category</label><select name="category"><option value="">Uncategorized</option>${st.accounts.map((a) => `<option value="${esc(a.code)}" ${a.code === r?.category ? "selected" : ""}>${esc(a.code)} ${esc(a.name)}</option>`).join("")}</select></div>
+     <div><label>Contact</label><select name="contactId"><option value="">None</option>${st.contacts.map((c) => `<option value="${esc(c.id)}" ${c.id === r?.contactId ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div></div>
+     <label>Txn hash</label><input name="txHash" value="${esc(r?.txHash)}" />
+     <label>Description</label><input name="description" value="${esc(r?.description)}" />`,
+    {
+      okText: r ? "Save" : "Add Transaction",
+      onOk: async (f) => {
+        const v = Object.fromEntries(f);
+        const leg = (k) => (v[`${k}Amount`] || v[`${k}Asset`] ? { amount: v[`${k}Amount`].replace(/,/g, ""), asset: v[`${k}Asset`] } : undefined);
+        const body = {
+          date: `${v.date}:00Z`, wallet: v.wallet, sent: leg("sent"), received: leg("received"), fee: leg("fee"),
+          value: v.value ? v.value.replace(/,/g, "") : undefined, label: v.label || undefined, category: v.category || undefined,
+          contactId: v.contactId || undefined, txHash: v.txHash || undefined, description: v.description || undefined,
+        };
+        await api(r ? "PUT" : "POST", r ? `/api/transactions/${r.id}` : "/api/transactions", body);
+        toast(r ? "Transaction saved" : "Transaction added");
+        refresh();
+      },
+    },
+  );
+}
+
+function confirmDelete(ids) {
+  modal(ids.length === 1 ? "Delete transaction?" : `Delete ${ids.length} transactions?`, `<p>This removes ${ids.length === 1 ? "it" : "them"} from your books. The change is written to the audit trail.</p>`, {
+    okText: "Delete",
+    danger: true,
+    onOk: async () => {
+      await api("POST", "/api/transactions/bulk", { ids, action: "delete" });
+      ids.forEach((id) => S.tx.selected.delete(id));
+      toast(`Deleted ${plural(ids.length, "transaction")}`);
+      refresh();
+    },
+  });
+}
+
+function updateBulkBar() {
+  const bar = $("#bulk-bar");
+  const n = S.tx.selected.size;
+  if (S.view !== "transactions" || !n) return void (bar.hidden = true);
+  bar.hidden = false;
+  const visible = S.tx.visible || [];
+  bar.innerHTML = `<b>${n} selected</b>${visible.length > n ? `<button class="bt bt-g bt-sm" id="bb-all">Select all ${visible.length} in this list</button>` : ""}
+    <button class="bt bt-sm" id="bb-act">Actions ▾</button><button class="bt bt-g bt-sm" id="bb-x" title="Clear selection">✕</button>`;
+  if ($("#bb-all")) $("#bb-all").onclick = () => (visible.forEach((r) => S.tx.selected.add(r.id)), drawTxTable());
+  $("#bb-x").onclick = () => (S.tx.selected.clear(), drawTxTable());
+  $("#bb-act").onclick = (e) => {
+    e.stopPropagation();
+    const ids = [...S.tx.selected];
+    openMenu(e.currentTarget, [
+      { head: "Selection", items: [
+        ["Categorize…", () => bulkPick("Categorize", "categorize", ids, S.state.accounts.map((a) => [a.code, `${a.code} ${a.name}`]), "Uncategorized")],
+        ["Set contact…", () => bulkPick("Set contact", "contact", ids, S.state.contacts.map((c) => [c.id, c.name]), "None")],
+        ["Set label…", () => bulkPick("Set label", "label", ids, S.state.options.labels.map((l) => [l, l]), "None")],
+        ["Uncategorise", () => bulkApply("categorize", ids, "")],
+        ["Delete…", () => confirmDelete(ids)],
+      ] },
+    ]);
+  };
+}
+function bulkPick(title, action, ids, options, noneText) {
+  modal(`${title}: ${plural(ids.length, "transaction")}`, `<label>${esc(title)}</label><select name="v"><option value="">${esc(noneText)}</option>${options.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join("")}</select>`, {
+    okText: "Apply",
+    onOk: (f) => bulkApply(action, ids, f.get("v")),
+  });
+}
+async function bulkApply(action, ids, value) {
+  const r = await api("POST", "/api/transactions/bulk", { ids, action, value: value || undefined });
+  S.tx.selected.clear();
+  toast(`Updated ${plural(r.changed, "transaction")}`);
+  refresh();
+}
+
+// ---------- Contacts ----------
+async function renderContacts(ct) {
+  const cs = S.state.contacts;
+  const tx = await api("GET", "/api/transactions");
+  const used = {};
+  for (const r of tx.rows) if (r.contactId) used[r.contactId] = (used[r.contactId] || 0) + 1;
+  ct.innerHTML = `<div class="ph"><div><h2>Contacts</h2><div class="sub">Customers, vendors, exchanges and protocols you deal with · ${plural(cs.length, "contact")}</div></div>
+    <div class="acts"><button class="bt" id="c-add">+ Add Contact</button></div></div>
+    <div class="card" style="padding:0">${cs.length ? `<div class="tw"><table><thead><tr><th>Contact ID</th><th>Name</th><th>Email</th><th>Notes</th><th class="r">Transactions</th><th></th></tr></thead><tbody>
+      ${cs.map((c) => `<tr><td class="mono">${esc(c.contactId)}</td><td><b>${esc(c.name)}</b></td><td>${esc(c.email) || "—"}</td><td class="tm">${esc(c.notes)}</td><td class="r">${used[c.id] || 0}</td>
+        <td style="white-space:nowrap"><button class="bt bt-g bt-sm" data-ed="${esc(c.id)}">✎</button><button class="bt bt-g bt-sm" data-rm="${esc(c.id)}">✕</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty"><h3>No contacts yet</h3><p>Add the people and companies you pay or get paid by, then set them on transactions.</p></div>`}</div>`;
+  $("#c-add").onclick = () => showContactForm();
+  ct.querySelectorAll("[data-ed]").forEach((b) => (b.onclick = () => showContactForm(cs.find((c) => c.id === b.dataset.ed))));
+  ct.querySelectorAll("[data-rm]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const c = cs.find((x) => x.id === b.dataset.rm);
+        modal("Delete contact?", `<p>Delete <b>${esc(c.name)}</b>?</p>`, { okText: "Delete", danger: true, onOk: async () => (await api("DELETE", `/api/contacts/${c.id}`), toast("Contact deleted"), refresh()) });
+      }),
+  );
+}
+function showContactForm(c) {
+  modal(c ? "Edit Contact" : "Add Contact", `<label>Name</label><input name="name" required value="${esc(c?.name)}" />
+    <label>Email</label><input name="email" type="email" value="${esc(c?.email)}" /><label>Notes</label><textarea name="notes" rows="3">${esc(c?.notes)}</textarea>`, {
+    okText: c ? "Save" : "Add Contact",
+    onOk: async (f) => {
+      await api(c ? "PUT" : "POST", c ? `/api/contacts/${c.id}` : "/api/contacts", Object.fromEntries(f));
+      toast(c ? "Contact saved" : "Contact added");
+      refresh();
+    },
+  });
+}
+
+// ---------- Categories (chart of accounts) ----------
+async function renderCategories(ct) {
+  const as = S.state.accounts;
+  const groups = S.state.options.accountGroups;
+  const tx = await api("GET", "/api/transactions");
+  const used = {};
+  for (const r of tx.rows) if (r.category) used[r.category] = (used[r.category] || 0) + 1;
+  ct.innerHTML = `<div class="ph"><div><h2>Chart of Accounts</h2><div class="sub">${plural(as.length, "GL account")} across ${groups.length} groups · categorise transactions to these accounts</div></div>
+    <div class="acts"><button class="bt" id="a-add">+ Add Account</button></div></div>
+    ${groups.map((g, gi) => {
+      const list = as.filter((a) => a.group === g);
+      return `<div class="card" style="animation-delay:${gi * 0.05}s"><h3>${esc(g)} (${list.length})</h3>
+        ${list.length ? `<div class="tw"><table><thead><tr><th style="width:110px">Code</th><th>Account Name</th><th class="r">Transactions</th><th style="width:90px"></th></tr></thead><tbody>
+        ${list.map((a) => `<tr><td class="mono">${esc(a.code)}</td><td>${esc(a.name)}</td><td class="r">${used[a.code] || 0}</td>
+          <td style="white-space:nowrap"><button class="bt bt-g bt-sm" data-ed="${esc(a.id)}">✎</button><button class="bt bt-g bt-sm" data-rm="${esc(a.id)}">✕</button></td></tr>`).join("")}
+        </tbody></table></div>` : `<div class="tm">No accounts in this group.</div>`}</div>`;
+    }).join("")}`;
+  $("#a-add").onclick = () => showAccountForm();
+  ct.querySelectorAll("[data-ed]").forEach((b) => (b.onclick = () => showAccountForm(as.find((a) => a.id === b.dataset.ed))));
+  ct.querySelectorAll("[data-rm]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const a = as.find((x) => x.id === b.dataset.rm);
+        modal("Delete account?", `<p>Delete <b>${esc(a.code)} ${esc(a.name)}</b>?</p>`, { okText: "Delete", danger: true, onOk: async () => (await api("DELETE", `/api/accounts/${a.id}`), toast("Account deleted"), refresh()) });
+      }),
+  );
+}
+function showAccountForm(a) {
+  modal(a ? "Edit Account" : "Add Account", `<div class="row2"><div><label>Code</label><input name="code" required inputmode="numeric" value="${esc(a?.code)}" placeholder="e.g. 6500" /></div>
+    <div><label>Group</label><select name="group">${S.state.options.accountGroups.map((g) => `<option ${g === a?.group ? "selected" : ""}>${esc(g)}</option>`).join("")}</select></div></div>
+    <label>Account Name</label><input name="name" required value="${esc(a?.name)}" />`, {
+    okText: a ? "Save" : "Add Account",
+    onOk: async (f) => {
+      await api(a ? "PUT" : "POST", a ? `/api/accounts/${a.id}` : "/api/accounts", Object.fromEntries(f));
+      toast(a ? "Account saved" : "Account added");
+      refresh();
+    },
+  });
+}
+
+// ---------- Theme and start ----------
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $("#theme-toggle").textContent = t === "dark" ? "☾" : "☀";
+}
+applyTheme(localStorage.getItem("cl-theme") || "dark");
+$("#theme-toggle").onclick = () => {
+  const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  localStorage.setItem("cl-theme", t);
+  applyTheme(t);
+};
+window.addEventListener("hashchange", route);
+window.go = go;
+route();

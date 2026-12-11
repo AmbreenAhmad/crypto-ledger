@@ -8,8 +8,8 @@
 </head>
 <body>
 <header>
-  <a class="brand" href="/"><div class="logo"></div>Crypto Ledger</a>
-  <nav><a href="/">Home</a><a href="/wallets" class="active">Wallets</a><a href="/#results">Reports</a></nav>
+  <a class="brand" href="/classic"><div class="logo"></div>Crypto Ledger</a>
+  <nav><a href="/">New app</a><a href="/classic">Home</a><a href="/wallets" class="active">Wallets</a><a href="/classic#results">Reports</a></nav>
 </header>
 <main>
   <section class="hero reveal">
@@ -47,7 +47,7 @@
 
   function render(wallets) {
     if (!wallets.length) {
-      $("list").innerHTML = `<div class="card empty" style="grid-column:1/-1">No wallets yet. <a href="/">Import a transactions CSV</a> on the home page, or try the sample data there.</div>`;
+      $("list").innerHTML = `<div class="card empty" style="grid-column:1/-1">No wallets yet. <a href="/classic">Import a transactions CSV</a> on the home page, or try the sample data there.</div>`;
       return;
     }
     $("list").innerHTML = wallets.map((w, i) => `
