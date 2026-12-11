@@ -1,7 +1,7 @@
 import { ACCOUNTS, parentAccount } from "./accounts.js";
 import { Decimal, ZERO, sum } from "./decimal.js";
 import type { LedgerResult } from "./ledger.js";
-import type { Asset, Disposal, IncomeEvent, JournalEntry, PriceLookup } from "./types.js";
+import type { Asset, Disposal, IncomeEvent, JournalEntry, PriceLookup, Transaction } from "./types.js";
 
 export interface Period {
   from?: Date;
@@ -142,4 +142,63 @@ export function rollforward(journal: JournalEntry[], period: Required<Period>): 
     }
   }
   return [...rows.values()].sort((a, b) => a.account.localeCompare(b.account));
+}
+
+export interface WalletSummary {
+  wallet: string;
+  transactions: number;
+  realizedGain: Decimal;
+  income: Decimal;
+  costBasis: Decimal;
+  marketValue?: Decimal;
+  unrealizedGain?: Decimal;
+  holdings: Holding[];
+}
+
+/**
+ * Per-wallet view: open positions from remaining lots (by the wallet that holds them now),
+ * realized gains and income booked in the wallet, and how many transactions touched it.
+ */
+export function walletSummary(
+  result: LedgerResult,
+  transactions: Transaction[],
+  price?: PriceLookup,
+  at: Date = new Date(),
+  period: Period = {},
+): WalletSummary[] {
+  const wallets = new Map<string, WalletSummary>();
+  const get = (w: string) => {
+    let s = wallets.get(w);
+    if (!s) {
+      s = { wallet: w, transactions: 0, realizedGain: ZERO, income: ZERO, costBasis: ZERO, holdings: [] };
+      wallets.set(w, s);
+    }
+    return s;
+  };
+  for (const t of transactions) {
+    if (!inPeriod(t.timestamp, period)) continue;
+    get(t.wallet).transactions++;
+    if (t.toWallet && t.toWallet !== t.wallet) get(t.toWallet).transactions++;
+  }
+  for (const x of result.disposals)
+    if (inPeriod(x.disposedAt, period)) get(x.wallet).realizedGain = get(x.wallet).realizedGain.plus(x.gain);
+  for (const x of result.income)
+    if (inPeriod(x.timestamp, period)) get(x.wallet).income = get(x.wallet).income.plus(x.value);
+
+  const byWallet = new Map<string, LedgerResult["openLots"]>();
+  for (const lot of result.openLots) {
+    const list = byWallet.get(lot.wallet) ?? [];
+    list.push(lot);
+    byWallet.set(lot.wallet, list);
+  }
+  for (const [wallet, lots] of byWallet) {
+    const s = get(wallet);
+    s.holdings = holdings({ ...result, openLots: lots }, price, at);
+    s.costBasis = sum(s.holdings.map((h) => h.costBasis));
+    if (s.holdings.length && s.holdings.every((h) => h.marketValue)) {
+      s.marketValue = sum(s.holdings.map((h) => h.marketValue!));
+      s.unrealizedGain = s.marketValue.minus(s.costBasis);
+    }
+  }
+  return [...wallets.values()].sort((a, b) => a.wallet.localeCompare(b.wallet));
 }

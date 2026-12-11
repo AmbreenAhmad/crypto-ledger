@@ -211,3 +211,26 @@ describe("subledger integrity", () => {
     expect(tb.reduce((s, x) => s.plus(x.balance), tb[0]!.balance.minus(tb[0]!.balance)).toString()).toBe("0");
   });
 });
+
+import { walletSummary } from "../src/index.js";
+describe("walletSummary", () => {
+  it("splits holdings, gains and transaction counts by wallet", () => {
+    const prices = new PriceTable().set("BTC", new Date("2024-12-31"), 50000);
+    const txs = [
+      tx("2024-01-01", { wallet: "Exchange", sent: amt(20000, "USD"), received: amt(1, "BTC") }),
+      tx("2024-02-01", { wallet: "Exchange", sent: amt(0.4, "BTC"), received: amt(0.4, "BTC"), toWallet: "Ledger" }),
+      tx("2024-03-01", { wallet: "Exchange", sent: amt(0.1, "BTC"), received: amt(3000, "USD") }),
+    ];
+    const r = runLedger(txs, cfg(), prices.lookup);
+    const ws = walletSummary(r, txs, prices.lookup, new Date("2024-12-31"));
+    const ex = ws.find((w) => w.wallet === "Exchange")!;
+    const led = ws.find((w) => w.wallet === "Ledger")!;
+    expect(ex.transactions).toBe(3);
+    expect(led.transactions).toBe(1);
+    expect(ex.holdings[0]!.amount.toString()).toBe("0.5");
+    expect(led.holdings[0]!.amount.toString()).toBe("0.4");
+    expect(led.costBasis.toString()).toBe("8000");
+    expect(led.unrealizedGain!.toString()).toBe("12000");
+    expect(ex.realizedGain.toString()).toBe("1000");
+  });
+});

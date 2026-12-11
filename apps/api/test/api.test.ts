@@ -35,6 +35,14 @@ describe("API", () => {
     expect(home.headers["content-type"]).toContain("text/html");
     expect(home.body).toContain("Crypto Ledger");
 
+    const wallets = await app.inject({ url: "/reports/wallets?to=2024-12-31" });
+    const ws = wallets.json().wallets;
+    expect(ws.map((w: { wallet: string }) => w.wallet)).toEqual(["Coinbase", "Ledger"]);
+    expect(ws[1].holdings[0].amount).toBe("0.0899");
+    const page = await app.inject({ url: "/wallets" });
+    expect(page.body).toContain("Your <span>wallets</span>");
+    expect((await app.inject({ url: "/theme.css" })).headers["content-type"]).toContain("text/css");
+
     const bad = await app.inject({ url: "/reports/summary?method=AVG" });
     expect(bad.statusCode).toBe(400);
   });
