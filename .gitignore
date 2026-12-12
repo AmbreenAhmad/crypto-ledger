@@ -6,3 +6,6 @@ dist/
 !.env.example
 coverage/
 out/
+
+# Your books (saved by the app). Never commit real ledgers.
+data/

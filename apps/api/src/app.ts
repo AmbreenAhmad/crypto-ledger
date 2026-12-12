@@ -19,13 +19,22 @@ import {
   type Transaction,
 } from "@cryptoledger/core";
 import { parseGenericCsv, parsePricesCsv } from "@cryptoledger/importers";
+import { registerBookRoutes } from "./routes.js";
+import { BookStore } from "./store.js";
+
+export interface AppOptions {
+  /** JSON file the app's books are saved to. Without it the books live in memory only (tests). */
+  dataFile?: string;
+}
 
 /**
- * HTTP API over the accounting core. State is in memory for now; the Postgres store
- * (packages/db) replaces it in a later step behind the same routes.
+ * HTTP API over the accounting core, plus the app pages.
+ * - /api/*: the books (wallets, transactions, contacts, categories, prices), saved to `dataFile`.
+ * - /transactions, /prices, /reports: the classic CSV-in, reports-out routes, kept in memory.
  */
-export function buildApp(): FastifyInstance {
+export function buildApp(opts: AppOptions = {}): FastifyInstance {
   const app = Fastify({ logger: false });
+  const store = new BookStore(opts.dataFile);
   let transactions: Transaction[] = [];
   let prices = new PriceTable();
   let importSeq = 0;
@@ -51,7 +60,11 @@ export function buildApp(): FastifyInstance {
   };
 
   app.setErrorHandler((err, _req, reply) => {
-    if (err instanceof z.ZodError) return reply.status(400).send({ error: "Invalid query", issues: err.issues });
+    if (err instanceof z.ZodError) {
+      const first = err.issues[0];
+      const where = first?.path.length ? `${first.path.join(".")}: ` : "";
+      return reply.status(400).send({ error: first ? `${where}${first.message}` : "Invalid request", issues: err.issues });
+    }
     const e = err as { statusCode?: number; message?: string };
     return reply.status(e.statusCode ?? 500).send({ error: e.message ?? "Internal error" });
   });
@@ -59,13 +72,21 @@ export function buildApp(): FastifyInstance {
   // Home page and sample data for the browser UI.
   const asset = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
   const pages: Record<string, string> = {
-    "/": asset("../public/index.html"),
+    "/": asset("../public/app.html"),
+    "/classic": asset("../public/index.html"),
     "/wallets": asset("../public/wallets.html"),
   };
   for (const [path, html] of Object.entries(pages))
     app.get(path, async (_req, reply) => reply.type("text/html; charset=utf-8").send(html));
-  const theme = asset("../public/theme.css");
-  app.get("/theme.css", async (_req, reply) => reply.type("text/css; charset=utf-8").send(theme));
+  const files: Record<string, [string, string]> = {
+    "/theme.css": ["../public/theme.css", "text/css"],
+    "/app.css": ["../public/app.css", "text/css"],
+    "/app.js": ["../public/app.js", "text/javascript"],
+  };
+  for (const [path, [rel, type]] of Object.entries(files)) {
+    const body = asset(rel);
+    app.get(path, async (_req, reply) => reply.type(`${type}; charset=utf-8`).send(body));
+  }
   const samples: Record<string, string> = {
     "transactions.csv": "../../../examples/transactions.csv",
     "prices.csv": "../../../examples/prices.csv",
@@ -77,6 +98,11 @@ export function buildApp(): FastifyInstance {
   });
 
   app.get("/health", async () => ({ ok: true }));
+
+  registerBookRoutes(app, store, {
+    tx: asset(samples["transactions.csv"]!),
+    prices: asset(samples["prices.csv"]!),
+  });
 
   app.post("/transactions/import", async (req, reply) => {
     const { wallet } = z.object({ wallet: z.string().optional() }).parse(req.query);

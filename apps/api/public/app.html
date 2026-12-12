@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Crypto Ledger · Digital Asset Subledger</title>
+<link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+<div class="app">
+  <!-- Left-hand menu: the same groups and pages as Tally -->
+  <aside class="sb">
+    <div class="sb-logo"><div class="logo"></div><div><h1>Crypto Ledger</h1><small>Digital Asset Subledger</small></div></div>
+    <nav class="sb-nav" id="nav">
+      <div class="sb-sec">Overview</div>
+      <a class="sb-item" data-view="dashboard" href="#dashboard">Dashboard</a>
+      <div class="sb-sec">Manage</div>
+      <a class="sb-item" data-view="wallets" href="#wallets">Wallet/Bank Connection</a>
+      <a class="sb-item" data-view="transactions" href="#transactions">Transactions</a>
+      <a class="sb-item" data-view="contacts" href="#contacts">Contacts</a>
+      <a class="sb-item" data-view="categories" href="#categories">Categories</a>
+      <div class="sb-sec">Reports</div>
+      <a class="sb-item" data-view="reports" href="#reports">Reports</a>
+      <div class="sb-sec">Accounting</div>
+      <a class="sb-item" data-view="tax" href="#tax">Tax Engine</a>
+      <a class="sb-item" data-view="journal" href="#journal">Journal Entries</a>
+      <a class="sb-item" data-view="reconciliation" href="#reconciliation">Reconciliation</a>
+      <div class="sb-sec">Intelligence</div>
+      <a class="sb-item" data-view="prices" href="#prices">Prices</a>
+      <a class="sb-item" data-view="defi" href="#defi">DeFi Positions</a>
+      <div class="sb-sec">Compliance</div>
+      <a class="sb-item" data-view="audit" href="#audit">Audit Trail</a>
+      <a class="sb-item" data-view="integrations" href="#integrations">Integrations</a>
+      <a class="sb-item" data-view="database" href="#database">Database</a>
+      <a class="sb-item" data-view="settings" href="#settings">Settings</a>
+    </nav>
+    <div class="sb-ft"><a href="/classic">Classic import page</a></div>
+  </aside>
+
+  <div class="mn">
+    <!-- Top bar: page title, page tools, saved status, method · jurisdiction · currency, theme -->
+    <header class="tb">
+      <div class="tb-t" id="tb-title">Dashboard</div>
+      <div class="tb-c" id="tb-center"></div>
+      <div class="tb-r">
+        <span class="saved" id="saved"><span class="dot"></span>Saved</span>
+        <span class="tb-meta" id="tb-meta">FIFO · US · USD</span>
+        <button class="bt bt-g bt-sm" id="theme-toggle" title="Light or dark">☾</button>
+      </div>
+    </header>
+    <!-- "Left to close": what still needs attention, on every page -->
+    <div class="close-strip" id="close-strip"></div>
+    <main class="ct" id="content"></main>
+  </div>
+</div>
+<div id="drawer" class="drawer" hidden></div>
+<div id="bulk-bar" class="bulk-bar" hidden></div>
+<div id="modal-root"></div>
+<div id="toast" class="toast" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

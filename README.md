@@ -38,10 +38,46 @@ Reports are written to `./out/`: `disposals.csv`, `journal.csv`, `trial-balance.
 Options: `--method FIFO|LIFO|HIFO`, `--pooling wallet|universal`, `--from/--to YYYY-MM-DD`,
 `--no-match` (disable transfer matching), repeat `--tx` for several files.
 
+### The app (Tally-style)
+
+```bash
+pnpm api   # then open http://localhost:3000
+```
+
+The app has a left-hand menu with the same groups and pages as Tally:
+**Overview** (Dashboard) · **Manage** (Wallet/Bank Connection, Transactions, Contacts, Categories) ·
+**Reports** · **Accounting** (Tax Engine, Journal Entries, Reconciliation) · **Intelligence**
+(Prices, DeFi Positions) · **Compliance** (Audit Trail, Integrations, Database, Settings).
+Every page shows the "Left to close" strip: prices needed, transactions to categorise, to review.
+
+- **Dashboard:** Total Portfolio, Realized P&L, Transactions, Total Fees; Holdings by Asset (or by
+  wallet & token); Connection Distribution; Tax Summary; System Status.
+- **Wallet/Bank Connection:** add, edit and delete wallets, exchange and bank accounts (name, type,
+  network, address, color). Deleting asks whether to delete or keep its transactions.
+- **Transactions:** search, tabs (All, Uncategorized, Categorized, Price needed, To review), token and
+  wallet filters, running balance, price and value per row; click a row for details; tick rows for
+  bulk Actions (categorize, set contact or label, delete). More Actions: import transactions or
+  prices CSV, export CSV, load sample data.
+- **Contacts** and **Categories** (chart of accounts in 5 groups): add, edit, delete.
+- **Reports:** view by Full Portfolio, one wallet or one asset, with From/To dates, and 6 tabs:
+  Balance Report (Ending = Opening + Inflows − Outflows + Transfers In − Transfers Out − Fees, with
+  a variance check against the ledger), Balance Sheet (at cost, Assets = Equity check, market value
+  as a memo), Profit & Loss, Trial Balance & Ledger, Journal Entry Report, Categorized
+  Transactions. Each has an Export CSV button.
+- **Tax Engine:** FIFO / LIFO / HIFO (a what-if view), tax year, short- and long-term gains and
+  losses; tabs Summary (with disposals by month), Disposals (Form 8949-style CSV), Open Lots, Wash
+  Sales (information only).
+- **Journal Entries:** every double-entry journal entry with a BALANCED check, by date or by GL account.
+- The other pages list what they will hold and arrive in the next steps.
+
+Your books are saved to `data/books.json` in this folder after every change, so they are still
+there after a restart. That folder is never committed to git. Set `DATA_FILE` to keep them elsewhere.
+The original import-and-report page is still at http://localhost:3000/classic.
+
 ### API
 
 ```bash
-pnpm api   # open http://127.0.0.1:3000 for the home page, /wallets for the Wallets page
+pnpm api   # the classic CSV routes below keep their data in memory; the app uses /api/*
 curl -X POST -H 'content-type: text/csv' --data-binary @examples/transactions.csv localhost:3000/transactions/import
 curl -X POST -H 'content-type: text/csv' --data-binary @examples/prices.csv localhost:3000/prices/import
 curl 'localhost:3000/reports/summary?method=FIFO&to=2024-12-31'
