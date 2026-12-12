@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+import { buildApp } from "../src/app.js";
+
+const load = async () => {
+  const app = buildApp();
+  await app.inject({ method: "POST", url: "/api/sample" });
+  return app;
+};
+const get = async (app: Awaited<ReturnType<typeof load>>, url: string) => {
+  const r = await app.inject({ url });
+  expect(r.statusCode, url).toBe(200);
+  return r.json();
+};
+
+describe("Reports, Tax Engine and Journal pages", () => {
+  it("Balance Report: ending = opening + flows, and it agrees with the ledger", async () => {
+    const app = await load();
+    const d = await get(app, "/api/reports/balance?to=2024-12-31");
+    const btc = d.rows.find((r: { asset: string }) => r.asset === "BTC");
+    expect(btc).toMatchObject({ inflows: "0.12", outflows: "0.01", transferIn: "0.0999", transferOut: "0.1", ending: "0.1099", variance: "0", marketValue: "10220.7" });
+    expect(d.tiles.reconciled).toBe(true);
+    // Opening balances come from before the From date.
+    const later = await get(app, "/api/reports/balance?from=2024-06-01&to=2024-12-31");
+    expect(later.rows.find((r: { asset: string }) => r.asset === "BTC").opening).toBe("0.0999");
+    expect(later.tiles.beforePeriod).toBe(6);
+    const ledger = await get(app, "/api/reports/balance?scope=wallet:Ledger");
+    expect(ledger.rows.map((r: { asset: string; ending: string }) => `${r.asset} ${r.ending}`)).toEqual(["BTC 0.0899"]);
+  });
+
+  it("Balance Sheet balances; P&L net income equals retained earnings", async () => {
+    const app = await load();
+    const bs = await get(app, "/api/reports/balance-sheet");
+    expect(bs.check).toEqual({ balanced: true, difference: "0" });
+    expect(bs.assets).toMatchObject({ cryptoCost: "4913.98", cash: "4210", total: "9123.98" });
+    expect(bs.equity).toMatchObject({ contributions: "10000", retained: "-876.02" });
+    const pnl = await get(app, "/api/reports/pnl");
+    expect(pnl).toMatchObject({ totalIncome: "62", totalExpenses: "856.2", otherIncome: "450.18", otherExpenses: "532", netIncome: "-876.02" });
+  });
+
+  it("Trial balance and journal report are balanced; CSV exports work", async () => {
+    const app = await load();
+    const tb = await get(app, "/api/reports/trial");
+    expect(tb.totals).toEqual({ debit: "25051.18", credit: "25051.18", balanced: true });
+    expect(tb.ledger.find((a: { account: string }) => a.account === "1000 Cash").balance).toBe("4210");
+    const jr = await get(app, "/api/reports/journal?from=2024-03-01&to=2024-03-31");
+    expect(jr.entries).toHaveLength(1);
+    expect(jr.entries[0]).toMatchObject({ kind: "transfer", ref: "0xaaa" });
+    const csv = await app.inject({ url: "/api/reports/balance?format=csv" });
+    expect(csv.headers["content-type"]).toContain("text/csv");
+    expect(csv.body.split("\n")[0]).toBe("Token,Opening,Inflows,Outflows,Transfer In,Transfer Out,Fees,Ending Balance,Ledger,Variance,Price,Market Value");
+    expect((await app.inject({ url: "/api/reports/nope" })).statusCode).toBe(404);
+    expect((await app.inject({ url: "/api/reports/balance?from=2025-01-01&to=2024-01-01" })).statusCode).toBe(400);
+  });
+
+  it("Categorized Transactions groups by category and contact", async () => {
+    const app = await load();
+    const rows = (await get(app, "/api/transactions")).rows;
+    const staking = rows.find((r: { label: string }) => r.label === "staking");
+    await app.inject({ method: "POST", url: "/api/transactions/bulk", payload: { ids: [staking.id], action: "categorize", value: "4300" } });
+    const d = await get(app, "/api/reports/categories");
+    expect(d.tiles).toMatchObject({ categorized: 1, categories: 1, value: "62" });
+    expect(d.byCategory[0]).toMatchObject({ name: "4300 Staking Income", transactions: 1 });
+    const pnl = await get(app, "/api/reports/pnl");
+    expect(pnl.activity).toHaveLength(1);
+  });
+
+  it("Tax Engine: methods, tabs and CSVs", async () => {
+    const app = await load();
+    const fifo = await get(app, "/api/tax");
+    expect(fifo).toMatchObject({ method: "FIFO", year: 2024 });
+    expect(fifo.summary).toMatchObject({ proceeds: "3401.2", costBasis: "3483.02", net: "-81.82" });
+    expect(fifo.disposals).toHaveLength(5);
+    expect(fifo.openLots.map((l: { asset: string; remaining: string }) => `${l.asset} ${l.remaining}`)).toEqual(["BTC 0.0899", "BTC 0.02"]);
+    const hifo = await get(app, "/api/tax?method=HIFO");
+    expect(hifo.summary.months[5].disposals).toBe(2); // HIFO takes the dearer staking lot first in June
+    const csv = await app.inject({ url: "/api/tax?csv=disposals" });
+    expect(csv.body).toContain("0.5 ETH,2024-02-10,2024-06-20,1300.00,1507.50,-207.50,short,131,Coinbase,");
+  });
+
+  it("Journal page totals and groups by account", async () => {
+    const app = await load();
+    const j = await get(app, "/api/journal");
+    expect(j).toMatchObject({ count: 8, debit: "25051.18", credit: "25051.18", balanced: true, accounts: 7 });
+    expect(j.byAccount.map((a: { account: string }) => a.account)[0]).toBe("1000 Cash");
+  });
+});

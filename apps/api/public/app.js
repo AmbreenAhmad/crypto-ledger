@@ -136,15 +136,9 @@ const VIEWS = {
   transactions: ["Transactions", renderTransactions],
   contacts: ["Contacts", renderContacts],
   categories: ["Categories", renderCategories],
-  reports: ["Reports", soon(2, "Reports", "View by Full Portfolio, Per Wallet or Per Asset Group, with From and To dates", [
-    "Balance Report: Total Market Value, Period Transactions, Tokens, Reconciliation; Ending = Opening + Inflows − Outflows + Transfers In − Transfers Out − Fees",
-    "Balance Sheet", "Profit & Loss", "Trial Balance & Ledger", "Journal Entry Report", "Categorized Transactions",
-    "Balance CSV and Transactions CSV downloads"])],
-  tax: ["Tax Engine", soon(2, "Tax Engine", "Method · Jurisdiction · Year, with FIFO, LIFO, HIFO buttons", [
-    "Short-Term Gains, Short-Term Losses, Long-Term Gains, Long-Term Losses",
-    "Summary: Capital Gains Summary (Total Proceeds, Total Cost Basis, Net Realized P&L, Disposals by Month)",
-    "Disposals", "Open Lots", "Wash Sales (info)"])],
-  journal: ["Journal Entries", soon(2, "Journal Entries (Double-Entry)", "Entry count, total debits and credits, BALANCED check", ["By Date (Chronological)", "By GL Account"])],
+  reports: ["Reports", renderReports],
+  tax: ["Tax Engine", renderTax],
+  journal: ["Journal Entries", renderJournal],
   reconciliation: ["Reconciliation", soon(3, "Reconciliation Engine", "The books against balances you record from statements or explorers", [
     "As of date, + Record External Balance, Run Reconciliation", "By asset: recorded external balances",
     "Results: Asset, Internal, External, Diff, %, Source, Status"])],
@@ -717,6 +711,252 @@ $("#theme-toggle").onclick = () => {
   localStorage.setItem("cl-theme", t);
   applyTheme(t);
 };
+
+// ---------- Reports ----------
+const REPORT_TABS = [
+  ["balance", "📊 Balance Report"], ["balance-sheet", "🏦 Balance Sheet"], ["pnl", "📈 Profit & Loss"],
+  ["trial", "📒 Trial Balance & Ledger"], ["journal", "📝 Journal Entry Report"], ["categories", "🏷️ Categorized Transactions"],
+];
+S.rep = { tab: "balance", scope: "all", from: "", to: "", asOf: "", catBy: "category", catSel: null };
+const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== "" && v !== undefined && v !== null)).toString();
+// A journal line is a debit when it has a debit amount, or (at zero value) when it adds quantity.
+const isDr = (l) => num(l.debit) > 0 || (!num(l.credit) && num(l.quantity) > 0);
+const fmtDay = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+
+async function renderReports(ct) {
+  const R = S.rep;
+  const tx = await api("GET", "/api/transactions");
+  const assets = [...new Set(tx.rows.flatMap((r) => [r.sent?.asset, r.received?.asset]).filter(Boolean))].sort();
+  const params = R.tab === "balance-sheet" ? { scope: R.scope, asOf: R.asOf } : R.tab === "categories" ? {} : { scope: R.scope, from: R.from, to: R.to };
+  const d = await api("GET", `/api/reports/${R.tab}?${qs(params)}`);
+  const csvUrl = `/api/reports/${R.tab}?${qs({ ...params, format: "csv" })}`;
+  const scopeSel = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap"><span class="tm">View by:</span>
+    <select id="rp-scope" style="width:auto"><option value="all">🌐 Full Portfolio</option>
+      <optgroup label="Per Wallet…">${S.state.wallets.map((w) => `<option value="wallet:${esc(w.name)}" ${R.scope === "wallet:" + w.name ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</optgroup>
+      <optgroup label="Per Asset Group…">${assets.map((a) => `<option value="asset:${esc(a)}" ${R.scope === "asset:" + a ? "selected" : ""}>${esc(a)}</option>`).join("")}</optgroup></select></div>`;
+  const dates = R.tab === "balance-sheet"
+    ? `<label style="margin:0">As of Date</label><input type="date" id="rp-asof" value="${esc(d.asOf)}" style="width:auto" />`
+    : R.tab === "categories" ? "" : `<label style="margin:0">From</label><input type="date" id="rp-from" value="${esc(d.from)}" style="width:auto" /><label style="margin:0">To</label><input type="date" id="rp-to" value="${esc(d.to)}" style="width:auto" />`;
+  const sub = {
+    balance: () => `${esc(d.from)} → ${esc(d.to)} · ${esc(d.scope)} · ${plural(d.rows.length, "token")}`,
+    "balance-sheet": () => `As of ${esc(d.asOf)} · ${esc(d.scope)} · at cost, with market value as a memo`,
+    pnl: () => `${esc(d.from)} → ${esc(d.to)} · ${esc(d.scope)} · ${plural(d.activity.length, "categorized txn")}`,
+    trial: () => `${esc(d.scope)} · ${plural(d.entries, "entry").replace("entrys", "entries")} · ${plural(d.accounts, "GL account")}`,
+    journal: () => `${esc(d.from)} → ${esc(d.to)} · ${esc(d.scope)} · ${plural(d.entries.length, "entry").replace("entrys", "entries")}`,
+    categories: () => `${plural(d.tiles.categorized, "categorized transaction")} grouped by category and contact`,
+  }[R.tab]();
+  ct.innerHTML = `${R.tab === "categories" ? "" : scopeSel}
+    <div class="tabs">${REPORT_TABS.map(([k, n]) => `<button class="tab ${R.tab === k ? "act" : ""}" data-rt="${k}">${n}</button>`).join("")}</div>
+    <div class="ph"><div><h2>${esc(d.title)}</h2><div class="sub">${sub}</div></div>
+      <div class="acts" style="align-items:center">${dates}<a class="bt bt-g" href="${csvUrl}">⬇ Export CSV</a></div></div>
+    <div id="rp-body"></div>`;
+  ct.querySelectorAll("[data-rt]").forEach((b) => (b.onclick = () => ((R.tab = b.dataset.rt), renderReports(ct))));
+  if ($("#rp-scope")) $("#rp-scope").onchange = (e) => ((R.scope = e.target.value), renderReports(ct));
+  for (const [id, k] of [["rp-from", "from"], ["rp-to", "to"], ["rp-asof", "asOf"]])
+    if ($("#" + id)) $("#" + id).onchange = (e) => ((R[k] = e.target.value), renderReports(ct));
+  const body = $("#rp-body");
+  ({ balance: rpBalance, "balance-sheet": rpBalanceSheet, pnl: rpPnl, trial: rpTrial, journal: rpJournal, categories: rpCategories })[R.tab](body, d, ct);
+}
+
+const tileHtml = (l, v, s, cls = "") => `<div class="tile"><div class="st-l">${l}</div><div class="st-v ${cls}">${v}</div><div class="st-s">${s}</div></div>`;
+
+function rpBalance(el, d) {
+  const t = d.tiles;
+  el.innerHTML = `<div class="tiles">
+      ${tileHtml("Total Market Value", usd(t.totalMarketValue), t.unpriced.length ? `<span class="warn">Not priced: ${esc(t.unpriced.join(", "))}</span>` : "At the latest recorded prices")}
+      ${tileHtml("Period Transactions", t.periodTransactions.toLocaleString(), `${t.beforePeriod.toLocaleString()} before period`)}
+      ${tileHtml("Tokens", t.tokens, `${t.withBalance} with balance`)}
+      ${tileHtml("Reconciliation", t.reconciled === null ? "—" : t.reconciled ? "✓ Reconciled" : `⚠ ${t.mismatched} off`, t.reconciled === null ? "Not available for one wallet with universal pooling" : "Formula vs ledger", t.reconciled === false ? "neg" : t.reconciled ? "pos" : "")}
+    </div>
+    <div class="card" style="padding:10px 16px"><span class="tm">Ending Balance</span> <b>=</b> Opening <b>+</b> Inflows <b>−</b> Outflows <b>+</b> Transfers In <b>−</b> Transfers Out <b>−</b> Fees</div>
+    <div class="card" style="padding:0"><div class="tw">${d.rows.length ? `<table><thead><tr><th>Token</th><th class="r">Opening</th><th class="r">Inflows</th><th class="r">Outflows</th><th class="r">Transfer In</th><th class="r">Transfer Out</th><th class="r">Fees</th><th class="r">Ending Balance</th><th class="r">Variance</th><th class="r">Price</th><th class="r">Market Value</th></tr></thead><tbody>
+      ${d.rows.map((r) => `<tr><td><b>${esc(r.asset)}</b></td><td class="r">${qty(r.opening)}</td><td class="r pos">${qty(r.inflows)}</td><td class="r neg">${qty(r.outflows)}</td><td class="r">${qty(r.transferIn)}</td><td class="r">${qty(r.transferOut)}</td><td class="r">${qty(r.fees)}</td>
+        <td class="r"><b>${qty(r.ending)}</b></td><td class="r ${r.variance && num(r.variance) !== 0 ? "neg" : "tm"}">${r.variance === null ? "—" : qty(r.variance)}</td>
+        <td class="r">${r.price ? price(r.price) : `<span class="warn">not priced</span>`}</td><td class="r">${usd(r.marketValue)}</td></tr>`).join("")}
+      </tbody></table>` : `<div class="empty">No transactions in this view.</div>`}</div></div>
+    <p class="tm" style="font-size:12px">Opening balance = all transactions before the From date · Variance = ending balance by the formula minus what the ledger holds at the To date (should be 0).</p>`;
+}
+
+function rpBalanceSheet(el, d) {
+  const line = (name, v, cls = "", indent = 0) => `<div style="display:flex;justify-content:space-between;padding:6px 0 6px ${indent * 16}px;border-bottom:1px solid var(--border)" class="${cls}"><span>${name}</span><span>${v}</span></div>`;
+  const head = (h) => `<div class="st-l" style="margin:14px 0 4px">${h}</div>`;
+  el.innerHTML = `<div class="grid g2" style="align-items:start"><div class="card">
+      ${head("Assets")}<div class="tm" style="font-size:12px">Digital assets (at cost)</div>
+      ${d.assets.crypto.map((x) => line(`${esc(x.asset)} <span class="tm">${qty(x.quantity)}</span>`, usd(x.cost), "", 1)).join("") || line("None", usd(0), "tm", 1)}
+      ${line("<b>Total digital assets</b>", `<b>${usd(d.assets.cryptoCost)}</b>`)}
+      ${line("Cash & cash equivalents", usd(d.assets.cash))}
+      ${line("<b>Total Assets</b>", `<b>${usd(d.assets.total)}</b>`)}
+      ${d.partial ? `<p class="tm" style="font-size:12px">Equity is only shown for the Full Portfolio.</p>` : `
+      ${head("Equity")}
+      ${line("Net contributions (money and coins brought in, 1900 Crypto Clearing)", usd(d.equity.contributions))}
+      ${line("Retained Earnings / Net Income", usd(d.equity.retained), tone(d.equity.retained))}
+      ${line("<b>Total Equity</b>", `<b>${usd(d.equity.total)}</b>`)}
+      ${line("Assets = Equity check", d.check.balanced ? `<span class="pos">✓ Balanced</span>` : `<span class="neg">⚠ ${usd(d.check.difference)} diff</span>`)}`}
+    </div>
+    <div class="card"><h3>Market value (memo)</h3><div class="sub">Not part of the books at cost</div>
+      ${d.assets.crypto.map((x) => line(`${esc(x.asset)}`, x.marketValue ? usd(x.marketValue) : `<span class="warn">not priced</span>`)).join("")}
+      ${line("<b>Total at market</b>", `<b>${usd(d.memo.marketValue)}</b>`)}
+      ${line("Unrealized gain (memo, not in equity)", `<span class="${tone(d.memo.unrealized)}">${usd(d.memo.unrealized)}</span>`)}
+      ${d.memo.unpriced.length ? `<p class="warn" style="font-size:12px">Not priced: ${esc(d.memo.unpriced.join(", "))}. Import prices to value them.</p>` : ""}
+    </div></div>`;
+}
+
+function rpPnl(el, d) {
+  const line = (name, v, cls = "") => `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border)"><span>${name}</span><span class="${cls}">${v}</span></div>`;
+  const head = (h) => `<div class="st-l" style="margin:14px 0 4px">${h}</div>`;
+  el.innerHTML = `<div class="card">
+      ${head("Income")}${d.income.map((x) => line(esc(x.name), usd(x.amount))).join("") || `<div class="tm">No income transactions in range</div>`}
+      ${line("<b>Total Income</b>", `<b>${usd(d.totalIncome)}</b>`)}
+      ${head("Operating Expenses")}${d.expenses.map((x) => line(esc(x.name), usd(x.amount))).join("") || `<div class="tm">No operating expenses in range</div>`}
+      ${line("<b>Total Operating Expenses</b>", `<b>${usd(d.totalExpenses)}</b>`)}
+      ${line("<b>Operating Income</b>", `<b>${usd(d.operatingIncome)}</b>`, tone(d.operatingIncome))}
+      ${head("Other Income")}${line("Realized gains on digital assets", usd(d.otherIncome), "pos")}
+      ${head("Other Expenses")}${line("Realized losses on digital assets", usd(d.otherExpenses), "neg")}
+      <div style="display:flex;justify-content:space-between;padding:10px 0;font-size:16px"><b>Net Income</b><b class="${tone(d.netIncome)}">${usd(d.netIncome)}</b></div>
+      <div class="tm" style="font-size:12px">Operating Income ${usd(d.operatingIncome)} + Realized gains ${usd(d.otherIncome)} − Realized losses ${usd(d.otherExpenses)}</div>
+    </div>
+    <div class="card"><h3>GL Account Activity (${d.activity.length} categorized txns)</h3><div class="sub">Transactions you assigned a category on the Transactions page</div>
+      ${d.activity.length ? `<div class="tw"><table><thead><tr><th>Date</th><th>Account</th><th>Group</th><th>Type</th><th class="r">Amount (token units)</th><th class="r">Value</th></tr></thead><tbody>
+        ${d.activity.map((a) => `<tr><td class="mono">${esc(day(a.date))}</td><td>${esc(a.account)}</td><td class="tm">${esc(a.group)}</td><td>${esc(TYPE_NAMES[a.type] || a.type)}</td><td class="r">${qty(a.amount)} ${esc(a.asset)}</td><td class="r">${usd(a.value)}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty">No categorized transactions in range. Categorize transactions to see them here.</div>`}</div>`;
+}
+
+function rpTrial(el, d) {
+  el.innerHTML = `<div class="card"><h3>Trial Balance Summary</h3>
+    <div class="tw"><table><thead><tr><th>Account</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Balance</th></tr></thead><tbody>
+    ${d.trial.map((r) => `<tr><td>${esc(r.account)}</td><td class="r">${usd(r.debit)}</td><td class="r">${usd(r.credit)}</td><td class="r">${usd(r.balance)}</td></tr>`).join("")}
+    <tr><td><b>TOTAL</b></td><td class="r"><b>${usd(d.totals.debit)}</b></td><td class="r"><b>${usd(d.totals.credit)}</b></td><td class="r">${d.totals.balanced ? `<span class="pos">✓ Balanced</span>` : `<span class="neg">⚠ Not balanced</span>`}</td></tr>
+    </tbody></table></div></div>
+    <h3 style="margin:18px 0 8px">Ledger — Account-wise Transaction Breakdown</h3>
+    ${d.ledger.map((a) => `<div class="card"><div class="card-h"><b>${esc(a.account)}</b><span class="tm">Dr ${usd(a.debit)} · Cr ${usd(a.credit)} · Bal ${usd(a.balance)}</span></div>
+      ${a.lines.length ? `<div class="tw"><table><thead><tr><th>Date</th><th>Memo</th><th>Token</th><th>Type</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Running Balance</th></tr></thead><tbody>
+      ${a.lines.map((l) => `<tr><td class="mono">${esc(fmtDay(l.date))}</td><td>${esc(l.memo)}<div class="tm" style="font-size:11px">${esc(l.sub)}</div></td><td>${esc(l.token || "")}</td><td>${esc(TYPE_NAMES[l.type] || l.type)}</td>
+        <td class="r">${num(l.debit) ? usd(l.debit) : "—"}</td><td class="r">${num(l.credit) ? usd(l.credit) : "—"}</td><td class="r">${usd(l.balance)}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="tm">No activity in the period.</div>`}</div>`).join("") || `<div class="card empty">No journal entries yet.</div>`}`;
+}
+
+function journalLinesTable(entries, expandable) {
+  return `<table><thead><tr><th>Date</th><th>Ref</th><th>Type</th><th>Memo / GL Account</th><th class="r">Amount (token units)</th><th class="r">Debit (Dr)</th><th class="r">Credit (Cr)</th></tr></thead><tbody>
+    ${entries.map((e) => `<tr style="background:var(--card-2)"><td class="mono">${esc(fmtDay(e.date))}</td><td class="mono" title="${esc(e.ref || e.id)}">${esc(short(e.ref || "", 5)) || "—"}</td><td><span class="chip">${esc(TYPE_NAMES[e.kind] || e.kind)}</span></td><td><b>${esc(e.memo)}</b></td><td></td><td class="r">${usd(e.debit)}</td><td class="r">${usd(e.credit)}</td></tr>
+      ${e.lines.map((l) => `<tr><td></td><td></td><td class="tm">${isDr(l) ? "DR" : "CR"}</td><td style="padding-left:${isDr(l) ? 18 : 36}px">${esc(l.account)}${l.memo ? `<span class="tm"> · ${esc(l.memo)}</span>` : ""}</td>
+        <td class="r">${l.quantity ? `${qty(l.quantity)} ${esc(l.asset)}` : ""}</td><td class="r">${num(l.debit) ? usd(l.debit) : ""}</td><td class="r">${num(l.credit) ? usd(l.credit) : ""}</td></tr>`).join("")}`).join("")}
+    </tbody></table>`;
+}
+function rpJournal(el, d) {
+  el.innerHTML = `<div class="card" style="padding:0"><div class="tw">${d.entries.length ? journalLinesTable(d.entries) : `<div class="empty">No journal entries in range.</div>`}</div>
+    ${d.entries.length ? `<div style="display:flex;justify-content:flex-end;gap:18px;padding:10px 16px"><b>TOTALS</b><span>Dr: ${usd(d.totals.debit)}</span><span>Cr: ${usd(d.totals.credit)}</span>${d.totals.balanced ? `<span class="pos">✓</span>` : `<span class="neg">⚠</span>`}</div>` : ""}</div>`;
+}
+
+function rpCategories(el, d, ct) {
+  const R = S.rep;
+  const groups = R.catBy === "category" ? d.byCategory : d.byContact;
+  const sel = groups.find((g) => g.key === R.catSel);
+  el.innerHTML = `<div class="tiles">
+      ${tileHtml("Categorized Transactions", d.tiles.categorized, "Transactions with a GL category assigned")}
+      ${tileHtml("Categories Used", d.tiles.categories, "Distinct GL categories")}
+      ${tileHtml("Contacts Used", d.tiles.contacts, "Distinct contacts")}
+      ${tileHtml("Categorized Value", usd(d.tiles.value), "Gross transaction value")}</div>
+    <div class="tabs"><button class="tab ${R.catBy === "category" ? "act" : ""}" data-cb="category">By Category (${d.byCategory.length})</button><button class="tab ${R.catBy === "contact" ? "act" : ""}" data-cb="contact">By Contact (${d.byContact.length})</button></div>
+    <div class="grid g2" style="align-items:start">
+      <div class="card"><h3>${R.catBy === "category" ? "Categories" : "Contacts"}</h3><div class="sub">Click a row to see its transactions</div>
+        ${groups.length ? `<table><thead><tr><th>${R.catBy === "category" ? "Category" : "Contact"}</th><th class="r">Transactions</th><th class="r">Value</th></tr></thead><tbody>
+          ${groups.map((g) => `<tr class="clk ${g.key === R.catSel ? "sel" : ""}" data-g="${esc(g.key)}"><td>${esc(g.name)}</td><td class="r">${g.transactions}</td><td class="r">${usd(g.value)}</td></tr>`).join("")}</tbody></table>`
+          : `<div class="empty">No categorized transactions yet. Categorize them on the Transactions page.</div>`}</div>
+      <div class="card"><h3>Details</h3>${sel ? `<div class="sub">${esc(sel.name)} · ${plural(sel.transactions, "transaction")}</div>
+        <table><thead><tr><th>Date</th><th>Type</th><th>Wallet</th><th class="r">Amount</th><th class="r">Value</th></tr></thead><tbody>
+        ${sel.rows.map((r) => `<tr><td class="mono">${esc(day(r.date))}</td><td>${esc(TYPE_NAMES[r.type] || r.type)}</td><td>${esc(r.wallet)}</td><td class="r">${r.received ? `+${qty(r.received.amount)} ${esc(r.received.asset)}` : r.sent ? `−${qty(r.sent.amount)} ${esc(r.sent.asset)}` : ""}</td><td class="r">${usd(r.value)}</td></tr>`).join("")}</tbody></table>`
+        : `<div class="empty">No group selected. Choose a ${R.catBy} on the left to see every transaction assigned to it.</div>`}</div></div>`;
+  el.querySelectorAll("[data-cb]").forEach((b) => (b.onclick = () => ((R.catBy = b.dataset.cb), (R.catSel = null), renderReports(ct))));
+  el.querySelectorAll("[data-g]").forEach((tr) => (tr.onclick = () => ((R.catSel = tr.dataset.g), rpCategories(el, d, ct))));
+}
+
+// ---------- Tax Engine ----------
+S.tax = { method: null, year: null, tab: "summary" };
+async function renderTax(ct) {
+  const T = S.tax;
+  const d = await api("GET", `/api/tax?${qs({ method: T.method || "", year: T.year || "" })}`);
+  T.method = d.method;
+  T.year = d.year;
+  const t = d.tiles;
+  const tabs = [["summary", "Summary"], ["disposals", "Disposals"], ["lots", "Open Lots"], ["wash", "Wash Sales (info)"]];
+  ct.innerHTML = `<div class="ph"><div><h2>Tax Engine</h2><div class="sub">Method: ${esc(d.method)} · Jurisdiction: ${esc(d.jurisdiction)} · Year: ${d.year}</div></div>
+    <div class="acts" style="align-items:center">${["FIFO", "LIFO", "HIFO"].map((m) => `<button class="bt bt-g ${m === d.method ? "on" : ""}" data-m="${m}">${m}</button>`).join("")}
+      <select id="tx-year" style="width:auto">${d.years.map((y) => `<option ${y === d.year ? "selected" : ""}>${y}</option>`).join("")}</select></div></div>
+    <div class="tiles">${tileHtml("Short-Term Gains", usd(t.shortTermGains), "Held one year or less", "pos")}${tileHtml("Short-Term Losses", usd(t.shortTermLosses), "Held one year or less", "neg")}
+      ${tileHtml("Long-Term Gains", usd(t.longTermGains), "Held more than one year", "pos")}${tileHtml("Long-Term Losses", usd(t.longTermLosses), "Held more than one year", "neg")}</div>
+    <div class="tabs">${tabs.map(([k, n]) => `<button class="tab ${T.tab === k ? "act" : ""}" data-tt="${k}">${n}</button>`).join("")}</div>
+    <div id="tax-body"></div>`;
+  ct.querySelectorAll("[data-m]").forEach((b) => (b.onclick = () => ((T.method = b.dataset.m), renderTax(ct))));
+  $("#tx-year").onchange = (e) => ((T.year = Number(e.target.value)), renderTax(ct));
+  ct.querySelectorAll("[data-tt]").forEach((b) => (b.onclick = () => ((T.tab = b.dataset.tt), renderTax(ct))));
+  const body = $("#tax-body");
+  const dl = (kind, label) => `<a class="bt bt-g bt-sm" href="/api/tax?${qs({ method: d.method, year: d.year, csv: kind })}">⬇ ${label}</a>`;
+  const s = d.summary;
+  if (T.tab === "summary") {
+    const max = Math.max(1, ...s.months.map((m) => Math.abs(num(m.gain))));
+    const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    body.innerHTML = `<div class="grid g2" style="align-items:start"><div class="card"><h3>Capital Gains Summary — ${d.year}</h3>
+        <div class="status-list"><div><span>Total Proceeds</span><span>${usd(s.proceeds)}</span></div><div><span>Total Cost Basis</span><span>${usd(s.costBasis)}</span></div>
+        <div><span>Short-term net</span><span class="${tone(s.shortTerm)}">${usd(s.shortTerm)}</span></div><div><span>Long-term net</span><span class="${tone(s.longTerm)}">${usd(s.longTerm)}</span></div>
+        <div><b>Net Realized P&L</b><b class="${tone(s.net)}">${usd(s.net)}</b></div></div>
+        ${s.missingBasis ? `<p class="warn" style="font-size:12px">⚠ ${plural(s.missingBasis, "disposal")} had no cost basis (zero assumed). See To review on Transactions.</p>` : ""}
+        <p class="tm" style="font-size:12px">Changing the method here is a what-if view; the method used everywhere else is set in Settings.</p></div>
+      <div class="card"><h3>Disposals by Month</h3><div class="sub">Net gain or loss per month</div>
+        ${s.months.map((m) => `<div style="display:grid;grid-template-columns:40px 1fr 110px;gap:8px;align-items:center;margin:5px 0"><span class="tm">${MON[m.month - 1]}</span>
+          <div class="bar" style="margin:0"><i style="width:${(Math.abs(num(m.gain)) / max) * 100}%;background:${num(m.gain) < 0 ? "var(--red)" : "var(--grn)"}"></i></div>
+          <span class="r ${tone(m.gain)}" style="text-align:right;font-size:12.5px">${m.disposals ? usd(m.gain) : "—"}</span></div>`).join("")}</div></div>`;
+  } else if (T.tab === "disposals") {
+    body.innerHTML = `<div class="card" style="padding:0"><div class="card-h" style="padding:12px 16px 0"><span class="tm">${plural(d.disposals.length, "disposal")} in ${d.year} · Form 8949-style</span>${dl("disposals", "Disposals CSV")}</div><div class="tw">
+      ${d.disposals.length ? `<table><thead><tr><th>Date</th><th>Asset</th><th>Wallet</th><th class="r">Qty</th><th class="r">Proceeds</th><th class="r">Cost</th><th class="r">Gain/Loss</th><th>Acquired</th><th class="r">Hold (days)</th><th>Term</th></tr></thead><tbody>
+      ${d.disposals.map((x) => `<tr><td class="mono">${esc(day(x.date))}</td><td><b>${esc(x.asset)}</b></td><td>${esc(x.wallet)}</td><td class="r">${qty(x.quantity)}</td><td class="r">${usd(x.proceeds)}</td><td class="r">${usd(x.costBasis)}${x.missingBasis ? ` <span class="chip red">no basis</span>` : ""}</td>
+        <td class="r ${tone(x.gain)}">${usd(x.gain)}</td><td class="mono">${esc(day(x.acquired))}</td><td class="r">${x.holdDays}</td><td><span class="chip ${x.term === "long" ? "grn" : ""}">${x.term === "long" ? "Long" : "Short"}</span></td></tr>`).join("")}
+      </tbody></table>` : `<div class="empty">No disposals in ${d.year}.</div>`}</div></div>`;
+  } else if (T.tab === "lots") {
+    body.innerHTML = `<div class="card" style="padding:0"><div class="card-h" style="padding:12px 16px 0"><span class="tm">${plural(d.openLots.length, "open lot")} today, valued at the latest recorded price</span>${dl("lots", "Open Lots CSV")}</div><div class="tw">
+      ${d.openLots.length ? `<table><thead><tr><th>Acquired</th><th>Asset</th><th>Wallet</th><th class="r">Remaining</th><th class="r">Cost/Unit</th><th class="r">Cost Basis</th><th class="r">Mkt Value</th><th class="r">Unrealized</th><th>Type</th></tr></thead><tbody>
+      ${d.openLots.map((l) => `<tr><td class="mono">${esc(day(l.acquired))}</td><td><b>${esc(l.asset)}</b></td><td>${esc(l.wallet)}</td><td class="r">${qty(l.remaining)}</td><td class="r">${price(l.costPerUnit)}</td><td class="r">${usd(l.costBasis)}</td>
+        <td class="r">${l.marketValue ? usd(l.marketValue) : `<span class="warn">not priced</span>`}</td><td class="r ${tone(l.unrealized)}">${usd(l.unrealized)}</td><td class="tm">${esc(TYPE_NAMES[l.type] || l.type || "")}</td></tr>`).join("")}
+      </tbody></table>` : `<div class="empty">No open lots.</div>`}</div></div>`;
+  } else {
+    body.innerHTML = `<div class="card"><h3>Wash Sales (information only)</h3><div class="sub">Losses in ${d.year} where the same asset was also acquired within 30 days before or after. US wash-sale rules apply to stocks and securities; check with your tax adviser how they apply to your crypto.</div>
+      ${d.washSales.length ? `<table><thead><tr><th>Loss date</th><th>Asset</th><th class="r">Qty</th><th class="r">Loss</th><th>Acquired within 30 days</th></tr></thead><tbody>
+      ${d.washSales.map((w) => `<tr><td class="mono">${esc(day(w.date))}</td><td><b>${esc(w.asset)}</b></td><td class="r">${qty(w.quantity)}</td><td class="r neg">${usd(w.loss)}</td><td>${w.repurchases.map((r) => `${esc(day(r.date))}: ${qty(r.quantity)}`).join("<br>")}</td></tr>`).join("")}
+      </tbody></table>` : `<div class="empty">No losses with a repurchase within 30 days in ${d.year}.</div>`}</div>`;
+  }
+}
+
+// ---------- Journal Entries ----------
+S.jr = { tab: "date", open: new Set() };
+async function renderJournal(ct) {
+  const d = await api("GET", "/api/journal");
+  const J = S.jr;
+  ct.innerHTML = `<div class="ph"><div><h2>Journal Entries (Double-Entry)</h2>
+      <div class="sub">${plural(d.count, "entry").replace("entrys", "entries")} · Debits: ${usd(d.debit)} · Credits: ${usd(d.credit)} · ${plural(d.accounts, "GL account")}
+      <span class="chip ${d.balanced ? "grn" : "red"}" style="margin-left:6px">${d.balanced ? "BALANCED" : `${d.unbalanced} UNBALANCED`}</span></div></div>
+      <div class="acts"><a class="bt bt-g" href="/api/reports/journal?format=csv">⬇ Export CSV</a></div></div>
+    <div class="tabs"><button class="tab ${J.tab === "date" ? "act" : ""}" data-jt="date">📅 By Date (Chronological)</button><button class="tab ${J.tab === "account" ? "act" : ""}" data-jt="account">📒 By GL Account</button></div>
+    <div id="jr-body"></div>`;
+  ct.querySelectorAll("[data-jt]").forEach((b) => (b.onclick = () => ((J.tab = b.dataset.jt), renderJournal(ct))));
+  const body = $("#jr-body");
+  if (!d.count) return void (body.innerHTML = `<div class="card empty">No journal entries yet. Add or import transactions first.</div>`);
+  if (J.tab === "date") {
+    const draw = () => {
+      body.innerHTML = `<div class="card" style="padding:0"><div class="tw"><table><thead><tr><th>Date</th><th>Type</th><th>Memo</th><th class="r">Lines</th><th class="r">Debits</th><th class="r">Credits</th><th></th></tr></thead><tbody>
+        ${d.entries.map((e) => `<tr class="clk" data-e="${esc(e.id)}"><td class="mono">${esc(fmtDay(e.date))}</td><td><span class="chip">${esc(TYPE_NAMES[e.kind] || e.kind)}</span></td><td>${esc(e.memo)}</td><td class="r">${plural(e.lines.length, "line")}</td><td class="r">${usd(e.debit)}</td><td class="r">${usd(e.credit)}</td><td>${J.open.has(e.id) ? "▲" : "▼"}</td></tr>
+          ${J.open.has(e.id) ? e.lines.map((l) => `<tr><td></td><td class="tm">${isDr(l) ? "DR" : "CR"}</td><td style="padding-left:${isDr(l) ? 18 : 36}px">${esc(l.account)}${l.memo ? `<span class="tm"> · ${esc(l.memo)}</span>` : ""}</td><td class="r tm">${l.quantity ? `${qty(l.quantity)} ${esc(l.asset)}` : ""}</td><td class="r">${num(l.debit) ? usd(l.debit) : ""}</td><td class="r">${num(l.credit) ? usd(l.credit) : ""}</td><td></td></tr>`).join("") : ""}`).join("")}
+        </tbody></table></div></div>`;
+      body.querySelectorAll("[data-e]").forEach((tr) => (tr.onclick = () => (J.open.has(tr.dataset.e) ? J.open.delete(tr.dataset.e) : J.open.add(tr.dataset.e), draw())));
+    };
+    draw();
+  } else {
+    body.innerHTML = d.byAccount.map((a) => `<div class="card"><div class="card-h"><b>${esc(a.account)}</b><span class="tm">Dr ${usd(a.debit)} · Cr ${usd(a.credit)} · Bal ${usd(a.balance)}</span></div>
+      <div class="tw"><table><thead><tr><th>Date</th><th>Memo</th><th>Sub-account</th><th class="r">Quantity</th><th class="r">Debit</th><th class="r">Credit</th></tr></thead><tbody>
+      ${a.lines.map((l) => `<tr><td class="mono">${esc(fmtDay(l.date))}</td><td>${esc(l.memo)}</td><td class="tm">${esc(l.sub)}</td><td class="r">${l.quantity ? `${qty(l.quantity)} ${esc(l.asset)}` : ""}</td><td class="r">${num(l.debit) ? usd(l.debit) : ""}</td><td class="r">${num(l.credit) ? usd(l.credit) : ""}</td></tr>`).join("")}
+      </tbody></table></div></div>`).join("");
+  }
+}
+
+// ---------- Start ----------
 window.addEventListener("hashchange", route);
 window.go = go;
 route();

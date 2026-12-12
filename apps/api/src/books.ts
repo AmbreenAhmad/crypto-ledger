@@ -41,14 +41,14 @@ export function latestPrices(books: Books, at = new Date()): Map<string, { price
   return out;
 }
 
-export function compute(books: Books) {
+export function compute(books: Books, method: Books["settings"]["method"] = books.settings.method) {
   const base = books.settings.baseCurrency;
   const prices = priceTable(books);
   const raw = books.transactions.map(toEngineTx);
   const { transactions, matches } = matchTransfers(raw);
   const result = runLedger(
     transactions,
-    { baseCurrency: base, method: books.settings.method, pooling: books.settings.pooling },
+    { baseCurrency: base, method, pooling: books.settings.pooling },
     prices.lookup,
   );
   // Warnings name the merged id "a+b" for matched transfers; point them at both records.

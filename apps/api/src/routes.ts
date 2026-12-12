@@ -4,6 +4,19 @@ import { toCsv } from "@cryptoledger/core";
 import { parseGenericCsv, parsePriceRows } from "@cryptoledger/importers";
 import { closeStrip, dashboard, transactionRows } from "./books.js";
 import {
+  balanceReport,
+  balanceSheet,
+  categorizedReport,
+  journalPage,
+  journalReport,
+  parseRange,
+  parseScope,
+  profitAndLoss,
+  reportCsv,
+  taxEngine,
+  trialBalanceLedger,
+} from "./reports.js";
+import {
   ACCOUNT_GROUPS,
   AccountInput,
   ContactInput,
@@ -291,4 +304,46 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
     store.audit("delete", "account", `Deleted account ${a.code} ${a.name}`);
     return done({ deleted: true });
   });
+
+  // ---- Reports, Tax Engine, Journal Entries ----
+  const ReportQuery = z.object({
+    scope: z.string().optional(),
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    format: z.enum(["json", "csv"]).default("json"),
+  });
+  const reports: Record<string, (q: z.infer<typeof ReportQuery>) => unknown> = {
+    balance: (q) => balanceReport(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
+    "balance-sheet": (q) => balanceSheet(B(), parseScope(q.scope), parseRange(B(), undefined, q.asOf ?? q.to).to),
+    pnl: (q) => profitAndLoss(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
+    trial: (q) => trialBalanceLedger(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
+    journal: (q) => journalReport(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
+    categories: () => categorizedReport(B()),
+  };
+  const sendCsv = (reply: import("fastify").FastifyReply, name: string, csv: string) =>
+    reply.type("text/csv").header("content-disposition", `attachment; filename="${name}.csv"`).send(csv);
+
+  app.get<{ Params: { name: string } }>("/api/reports/:name", async (req, reply) => {
+    const fn = reports[req.params.name];
+    if (!fn) throw notFound("Report");
+    const q = ReportQuery.parse(req.query);
+    const data = fn(q);
+    if (q.format === "csv") return sendCsv(reply, req.params.name, reportCsv(req.params.name, data)!);
+    return data;
+  });
+
+  const TaxQuery = z.object({
+    method: z.enum(["FIFO", "LIFO", "HIFO"]).optional(),
+    year: z.coerce.number().int().min(2009).max(2100).optional(),
+    csv: z.enum(["disposals", "lots"]).optional(),
+  });
+  app.get("/api/tax", async (req, reply) => {
+    const q = TaxQuery.parse(req.query);
+    const data = taxEngine(B(), q.method ?? B().settings.method, q.year);
+    if (q.csv) return sendCsv(reply, `${q.csv}-${data.year}-${data.method}`, reportCsv(q.csv, data)!);
+    return data;
+  });
+
+  app.get("/api/journal", async () => journalPage(B()));
 }

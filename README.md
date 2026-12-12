@@ -59,6 +59,15 @@ Every page shows the "Left to close" strip: prices needed, transactions to categ
   bulk Actions (categorize, set contact or label, delete). More Actions: import transactions or
   prices CSV, export CSV, load sample data.
 - **Contacts** and **Categories** (chart of accounts in 5 groups): add, edit, delete.
+- **Reports:** view by Full Portfolio, one wallet or one asset, with From/To dates, and 6 tabs:
+  Balance Report (Ending = Opening + Inflows − Outflows + Transfers In − Transfers Out − Fees, with
+  a variance check against the ledger), Balance Sheet (at cost, Assets = Equity check, market value
+  as a memo), Profit & Loss, Trial Balance & Ledger, Journal Entry Report, Categorized
+  Transactions. Each has an Export CSV button.
+- **Tax Engine:** FIFO / LIFO / HIFO (a what-if view), tax year, short- and long-term gains and
+  losses; tabs Summary (with disposals by month), Disposals (Form 8949-style CSV), Open Lots, Wash
+  Sales (information only).
+- **Journal Entries:** every double-entry journal entry with a BALANCED check, by date or by GL account.
 - The other pages list what they will hold and arrive in the next steps.
 
 Your books are saved to `data/books.json` in this folder after every change, so they are still
