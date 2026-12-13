@@ -38,10 +38,60 @@ Reports are written to `./out/`: `disposals.csv`, `journal.csv`, `trial-balance.
 Options: `--method FIFO|LIFO|HIFO`, `--pooling wallet|universal`, `--from/--to YYYY-MM-DD`,
 `--no-match` (disable transfer matching), repeat `--tx` for several files.
 
+### The app (Tally-style)
+
+```bash
+pnpm api   # then open http://localhost:3000
+```
+
+The app has a left-hand menu with the same groups and pages as Tally:
+**Overview** (Dashboard) · **Manage** (Wallet/Bank Connection, Transactions, Contacts, Categories) ·
+**Reports** · **Accounting** (Tax Engine, Journal Entries, Reconciliation) · **Intelligence**
+(Prices, DeFi Positions) · **Compliance** (Audit Trail, Integrations, Database, Settings).
+Every page shows the "Left to close" strip: prices needed, transactions to categorise, to review.
+
+- **Dashboard:** Total Portfolio, Realized P&L, Transactions, Total Fees; Holdings by Asset (or by
+  wallet & token); Connection Distribution; Tax Summary; System Status.
+- **Wallet/Bank Connection:** add, edit and delete wallets, exchange and bank accounts (name, type,
+  network, address, color). Deleting asks whether to delete or keep its transactions.
+- **Transactions:** search, tabs (All, Uncategorized, Categorized, Price needed, To review), token and
+  wallet filters, running balance, price and value per row; click a row for details; tick rows for
+  bulk Actions (categorize, set contact or label, delete). More Actions: import transactions or
+  prices CSV, export CSV, load sample data.
+- **Contacts** and **Categories** (chart of accounts in 5 groups): add, edit, delete.
+- **Reports:** view by Full Portfolio, one wallet or one asset, with From/To dates, and 6 tabs:
+  Balance Report (Ending = Opening + Inflows − Outflows + Transfers In − Transfers Out − Fees, with
+  a variance check against the ledger), Balance Sheet (at cost, Assets = Equity check, market value
+  as a memo), Profit & Loss, Trial Balance & Ledger, Journal Entry Report, Categorized
+  Transactions. Each has an Export CSV button.
+- **Tax Engine:** FIFO / LIFO / HIFO (a what-if view), tax year, short- and long-term gains and
+  losses; tabs Summary (with disposals by month), Disposals (Form 8949-style CSV), Open Lots, Wash
+  Sales (information only).
+- **Journal Entries:** every double-entry journal entry with a BALANCED check, by date or by GL account.
+- **Reconciliation:** record balances from a statement, explorer or node (asset, wallet, quantity,
+  date, source, evidence), then Run Reconciliation: each is compared with what the books hold at
+  the end of that day (Matched / Difference / Ledger shortfall). Results go out of date when the
+  books change; the "Left to close" strip shows the state.
+- **Prices:** a card per token (recorded, stale or missing), price history, the recorded prices
+  table; record, edit, remove, import CSV, and download the missing prices as a CSV to fill in.
+- **Audit Trail:** every change, with a SHA-256 hash chain that shows if an entry was altered;
+  snapshots fingerprint the books at a moment (e.g. month-end close).
+- **Database:** where the books are saved, table sizes, JSON backup download, restore (checked in
+  full first), undo restore, and a Danger Zone clear that keeps a copy and the audit trail.
+- **Settings:** cost basis method, lot pooling, tax year, price matching days, stale-price days,
+  reconciliation tolerance, appearance, labels and a data summary.
+- If `data/books.json` fails its checks when the app starts, the app stops and leaves the file
+  untouched rather than loading part of it.
+- DeFi Positions and Integrations list what they will hold and arrive in step 4.
+
+Your books are saved to `data/books.json` in this folder after every change, so they are still
+there after a restart. That folder is never committed to git. Set `DATA_FILE` to keep them elsewhere.
+The original import-and-report page is still at http://localhost:3000/classic.
+
 ### API
 
 ```bash
-pnpm api   # open http://127.0.0.1:3000 for the home page, /wallets for the Wallets page
+pnpm api   # the classic CSV routes below keep their data in memory; the app uses /api/*
 curl -X POST -H 'content-type: text/csv' --data-binary @examples/transactions.csv localhost:3000/transactions/import
 curl -X POST -H 'content-type: text/csv' --data-binary @examples/prices.csv localhost:3000/prices/import
 curl 'localhost:3000/reports/summary?method=FIFO&to=2024-12-31'
