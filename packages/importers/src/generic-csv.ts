@@ -102,3 +102,8 @@ export function parseGenericCsv(text: string, opts: { defaultWallet?: string; id
   });
   return { transactions, issues };
 }
+
+/** Any CSV as records keyed by lower-case header names (spaces and punctuation removed). */
+export function parseCsvRecords(text: string): Record<string, string>[] {
+  return parse(text, { columns: (header: string[]) => header.map(norm), skip_empty_lines: true, trim: true, bom: true });
+}

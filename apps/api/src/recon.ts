@@ -10,7 +10,11 @@ const endOfDay = (day: string) => new Date(`${day}T23:59:59.999Z`);
 
 /** Quantity the books hold of `asset` in `wallet` ("" = all wallets) at the end of `day`. */
 export function bookQuantity(books: Books, asset: string, wallet: string, day: string): Decimal {
-  const end = endOfDay(day).toISOString();
+  return bookQuantityAt(books, asset, wallet, endOfDay(day).toISOString());
+}
+
+/** Quantity the books hold at an exact moment (ISO time). */
+export function bookQuantityAt(books: Books, asset: string, wallet: string, end: string): Decimal {
   let q = ZERO;
   for (const t of books.transactions) {
     if (t.date > end || (wallet && t.wallet !== wallet)) continue;

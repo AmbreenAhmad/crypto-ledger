@@ -20,12 +20,16 @@ import {
 } from "@cryptoledger/core";
 import { parseGenericCsv, parsePricesCsv } from "@cryptoledger/importers";
 import { registerAdminRoutes } from "./routes-admin.js";
+import { registerLiveRoutes } from "./routes-live.js";
 import { registerBookRoutes } from "./routes.js";
+import type { Fetch } from "./live.js";
 import { BookStore } from "./store.js";
 
 export interface AppOptions {
   /** JSON file the app's books are saved to. Without it the books live in memory only (tests). */
   dataFile?: string;
+  /** Used for live prices and on-chain balances. Tests pass a fake one. */
+  fetch?: Fetch;
 }
 
 /**
@@ -105,6 +109,7 @@ export function buildApp(opts: AppOptions = {}): FastifyInstance {
     prices: asset(samples["prices.csv"]!),
   });
   registerAdminRoutes(app, store);
+  registerLiveRoutes(app, store, opts.fetch ?? fetch);
 
   app.post("/transactions/import", async (req, reply) => {
     const { wallet } = z.object({ wallet: z.string().optional() }).parse(req.query);
