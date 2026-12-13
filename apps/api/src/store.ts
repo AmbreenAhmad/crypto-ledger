@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { d, type Transaction, type TxLabel } from "@cryptoledger/core";
 
@@ -81,12 +81,66 @@ export interface AuditEntry {
   action: string;
   entity: string;
   details: string;
+  user?: string;
+  /** SHA-256 of the previous entry's hash plus this entry: editing or removing an entry breaks the chain. */
+  hash?: string;
+}
+export const BALANCE_SOURCES = ["Custodian statement", "Exchange statement", "Bank statement", "Block explorer", "Node query", "Other"] as const;
+export interface ExternalBalance {
+  id: string;
+  asset: string;
+  /** Wallet name, or "" for the asset across all wallets. */
+  wallet: string;
+  quantity: string;
+  asOf: string; // YYYY-MM-DD, end of that UTC day
+  source: (typeof BALANCE_SOURCES)[number];
+  evidence: string;
+  recordedAt: string;
+}
+export interface ReconResult {
+  asset: string;
+  wallet: string;
+  asOf: string;
+  internal: string;
+  external: string;
+  diff: string;
+  pct: string | null;
+  source: string;
+  evidence: string;
+  status: "MATCHED" | "DIFFERENCE" | "LEDGER_SHORTFALL";
+  severity: "none" | "low" | "high";
+}
+export interface ReconRun {
+  at: string;
+  cutoff: string | null;
+  basis: string;
+  results: ReconResult[];
+}
+export interface Snapshot {
+  id: string;
+  at: string;
+  label: string;
+  hash: string;
+  counts: Record<string, number>;
+}
+export interface DbLogEntry {
+  at: string;
+  action: string;
+  details: string;
 }
 export interface Settings {
   method: "FIFO" | "LIFO" | "HIFO";
   pooling: "wallet" | "universal";
   baseCurrency: string;
   jurisdiction: string;
+  /** Tax year shown by default; null = the latest year with a disposal. */
+  taxYear: number | null;
+  /** A recorded price counts for a transaction up to this many days after its date (0-7). */
+  priceMatchDays: number;
+  /** A recorded price older than this many days is flagged as stale on the Prices page. */
+  priceStaleDays: number;
+  /** Reconciliation: a difference up to this many units counts as matched. */
+  reconTolerance: string;
 }
 export interface Books {
   version: 1;
@@ -97,6 +151,10 @@ export interface Books {
   prices: PriceRow[];
   settings: Settings;
   audit: AuditEntry[];
+  extBalances: ExternalBalance[];
+  recon: ReconRun | null;
+  snapshots: Snapshot[];
+  dbLog: DbLogEntry[];
 }
 
 /** Default chart of accounts. Codes match the engine's posting accounts (packages/core/src/accounts.ts). */
@@ -121,6 +179,94 @@ export const DEFAULT_ACCOUNTS: [string, string, (typeof ACCOUNT_GROUPS)[number]]
   ["6400", "Professional Fees", "Expenses"],
 ];
 
+const DEFAULT_SETTINGS = (): Settings => ({
+  method: "FIFO",
+  pooling: "wallet",
+  baseCurrency: "USD",
+  jurisdiction: "US",
+  taxYear: null,
+  priceMatchDays: 1,
+  priceStaleDays: 30,
+  reconTolerance: "0.00000001",
+});
+
+export const SettingsInput = z.object({
+  method: z.enum(["FIFO", "LIFO", "HIFO"]),
+  pooling: z.enum(["wallet", "universal"]),
+  taxYear: z.number().int().min(2009).max(2100).nullable(),
+  priceMatchDays: z.number().int().min(0).max(7),
+  priceStaleDays: z.number().int().min(1).max(3650),
+  reconTolerance: decimalString,
+});
+
+export const ExternalBalanceInput = z.object({
+  asset: z.string().trim().min(1, "Asset is required").max(20).transform((x) => x.toUpperCase()),
+  wallet: z.string().trim().max(80).default(""),
+  quantity: z.string().trim().regex(/^-?\d+(\.\d+)?$/, "Quantity must be a number"),
+  asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "As of must be a date"),
+  source: z.enum(BALANCE_SOURCES),
+  evidence: z.string().trim().max(500).default(""),
+});
+
+/**
+ * Checks a whole books file (on load and on restore). Anything that is shown, used in maths or
+ * used as a key is checked; a file that fails is refused as a whole, never loaded in part.
+ */
+const iso = z.string().refine((v) => !Number.isNaN(new Date(v).getTime()), "invalid date");
+export const BooksSchema = z.object({
+  version: z.literal(1),
+  wallets: z.array(WalletInput.extend({ id: z.string().min(1), accountId: z.string(), createdAt: iso })),
+  transactions: z.array(
+    z.object({
+      id: z.string().min(1), date: iso, wallet: z.string().min(1), sent: amount.optional(), received: amount.optional(), fee: amount.optional(),
+      value: decimalString.optional(), label: z.enum(TX_LABELS).optional(), description: z.string().max(500).optional(), txHash: z.string().max(200).optional(),
+      category: z.string().max(20).optional(), contactId: z.string().max(60).optional(), source: z.enum(["csv", "manual"]), batch: z.string().optional(),
+      createdAt: iso, updatedAt: iso,
+    }),
+  ),
+  contacts: z.array(ContactInput.extend({ id: z.string().min(1), contactId: z.string() })),
+  accounts: z.array(AccountInput.extend({ id: z.string().min(1) })),
+  prices: z.array(z.object({ asset: z.string().min(1).max(20), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), price: decimalString, source: z.string().max(80) })),
+  settings: SettingsInput.extend({ baseCurrency: z.string(), jurisdiction: z.string() }),
+  audit: z.array(z.object({ at: iso, action: z.string(), entity: z.string(), details: z.string(), user: z.string().optional(), hash: z.string().optional() })),
+  extBalances: z.array(ExternalBalanceInput.extend({ id: z.string().min(1), recordedAt: iso })),
+  recon: z.any().nullable(),
+  snapshots: z.array(z.object({ id: z.string(), at: iso, label: z.string().max(120), hash: z.string(), counts: z.record(z.string(), z.number()) })),
+  dbLog: z.array(z.object({ at: iso, action: z.string(), details: z.string() })),
+});
+
+/** Fills in fields added in later versions, then validates. Throws with the first problem found. */
+export function checkBooks(raw: unknown): Books {
+  const r = raw as Partial<Books> | null;
+  if (!r || typeof r !== "object") throw new Error("Not a books file");
+  const merged = { ...emptyBooks(), ...r, settings: { ...DEFAULT_SETTINGS(), ...r.settings } };
+  const res = BooksSchema.safeParse(merged);
+  if (!res.success) {
+    const i = res.error.issues[0]!;
+    throw new Error(`Books file is not valid at ${i.path.join(".") || "(top)"}: ${i.message}`);
+  }
+  return merged as Books;
+}
+
+export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+const auditHashBody = (e: AuditEntry) => JSON.stringify([e.at, e.action, e.entity, e.details, e.user ?? ""]);
+
+/** Walks the audit chain; returns the index of the first broken entry, or -1 when intact. */
+export function verifyAudit(entries: AuditEntry[]): { firstBroken: number; unhashed: number } {
+  let prev = "";
+  let unhashed = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i]!;
+    if (!e.hash) {
+      unhashed++;
+      continue;
+    }
+    if (e.hash !== sha256(prev + auditHashBody(e))) return { firstBroken: i, unhashed };
+    prev = e.hash;
+  }
+  return { firstBroken: -1, unhashed };
+}
+
 export function emptyBooks(): Books {
   return {
     version: 1,
@@ -129,8 +275,12 @@ export function emptyBooks(): Books {
     contacts: [],
     accounts: DEFAULT_ACCOUNTS.map(([code, name, group]) => ({ id: newId(), code, name, group })),
     prices: [],
-    settings: { method: "FIFO", pooling: "wallet", baseCurrency: "USD", jurisdiction: "US" },
+    settings: DEFAULT_SETTINGS(),
     audit: [],
+    extBalances: [],
+    recon: null,
+    snapshots: [],
+    dbLog: [],
   };
 }
 
@@ -187,19 +337,47 @@ export function fromEngineTx(t: Transaction, source: StoredTx["source"], batch?:
 export class BookStore {
   books: Books;
 
-  constructor(private readonly file?: string) {
+  /** Saves made since the app started (for the Database page). */
+  saves = 0;
+  lastSave: string | null = null;
+  /** The books before the last restore, while the app runs (the file copy covers restarts). */
+  undo: Books | null = null;
+
+  constructor(readonly file?: string) {
     this.books = emptyBooks();
     if (file && existsSync(file)) {
-      const loaded = JSON.parse(readFileSync(file, "utf8")) as Partial<Books>;
-      this.books = { ...emptyBooks(), ...loaded, settings: { ...emptyBooks().settings, ...loaded.settings } };
+      // A file that fails the checks stops the app instead of being loaded in part or overwritten.
+      this.books = checkBooks(JSON.parse(readFileSync(file, "utf8")));
     }
   }
 
   audit(action: string, entity: string, details: string) {
-    this.books.audit.push({ at: new Date().toISOString(), action, entity, details });
+    const prev = [...this.books.audit].reverse().find((e) => e.hash)?.hash ?? "";
+    const e: AuditEntry = { at: new Date().toISOString(), action, entity, details, user: "local user" };
+    e.hash = sha256(prev + auditHashBody(e));
+    this.books.audit.push(e);
+  }
+
+  log(action: string, details: string) {
+    this.books.dbLog.push({ at: new Date().toISOString(), action, details });
+    if (this.books.dbLog.length > 500) this.books.dbLog.splice(0, this.books.dbLog.length - 500);
+  }
+
+  /** Keeps a copy of the current file next to it (before a restore or a clear) so it can be undone. */
+  keepCopy(suffix: string): string | null {
+    if (!this.file || !existsSync(this.file)) return null;
+    const copy = `${this.file}.${suffix}`;
+    writeFileSync(copy, readFileSync(this.file));
+    return copy;
+  }
+
+  renameCopy(from: string, to: string) {
+    if (this.file && existsSync(`${this.file}.${from}`)) renameSync(`${this.file}.${from}`, `${this.file}.${to}`);
   }
 
   save() {
+    this.saves++;
+    this.lastSave = new Date().toISOString();
     if (!this.file) return;
     mkdirSync(dirname(this.file), { recursive: true });
     // Write to a temporary file first so a crash never leaves half a file.

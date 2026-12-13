@@ -139,18 +139,14 @@ const VIEWS = {
   reports: ["Reports", renderReports],
   tax: ["Tax Engine", renderTax],
   journal: ["Journal Entries", renderJournal],
-  reconciliation: ["Reconciliation", soon(3, "Reconciliation Engine", "The books against balances you record from statements or explorers", [
-    "As of date, + Record External Balance, Run Reconciliation", "By asset: recorded external balances",
-    "Results: Asset, Internal, External, Diff, %, Source, Status"])],
-  prices: ["Prices", soon(3, "Prices", "Recorded prices with source and date", ["Import CSV Prices, + Record Price", "One card per token", "Price History", "Recorded Prices table: Date, Price, Source"])],
+  reconciliation: ["Reconciliation", renderReconciliation],
+  prices: ["Prices", renderPrices],
   defi: ["DeFi Positions", soon(4, "DeFi Positions", "Positions held in lending, staking and liquidity protocols", [
     "Assets in DeFi, Borrowed, Net position, Unclaimed rewards", "One block per protocol", "Tie-out by asset", "Imports (with a template)"])],
-  audit: ["Audit Trail", soon(3, "Audit Trail & Snapshots", "Every change to the books, with when and what", ["Take Snapshot", "Table: Timestamp, Action, Entity, Details"])],
+  audit: ["Audit Trail", renderAudit],
   integrations: ["Integrations", soon(4, "Integrations & Exports", "Previews only, nothing is sent anywhere", ["QuickBooks", "NetSuite", "API Spec", "Webhooks"])],
-  database: ["Database", soon(3, "Database Management", "Where your books are saved and how to back them up", [
-    "Storage Engine, Auto-Save, Total Records, Data Size", "Data Tables", "Backup & Restore: download, restore, undo restore, export CSV", "Danger Zone", "Activity Log"])],
-  settings: ["Settings", soon(3, "Settings", "How the books are calculated and shown", [
-    "Tax Configuration: Cost Basis Method, Jurisdiction, Tax Year, Base Currency", "Appearance: system, light or dark", "Labels", "Contacts", "Data Summary"])],
+  database: ["Database", renderDatabase],
+  settings: ["Settings", renderSettings],
 };
 
 async function loadState() {
@@ -160,6 +156,14 @@ async function loadState() {
   renderCloseStrip(S.state.leftToClose);
 }
 
+function reconChip(r) {
+  const [color, text] =
+    r.state === "not_run" ? ["var(--muted)", "Reconciliation not run"]
+    : r.state === "stale" ? ["var(--yel)", "Reconciliation out of date"]
+    : r.open ? ["var(--red)", `<b>${r.open}</b> of ${r.total} balances not matched`]
+    : ["var(--grn)", `All ${r.total} balances matched`];
+  return `<button class="cs-i" data-go="reconciliation"><span class="cs-d" style="background:${color}"></span>${text}</button>`;
+}
 function renderCloseStrip(c) {
   const item = (n, text, color, go) =>
     `<button class="cs-i" data-go="${go}"><span class="cs-d" style="background:${color}"></span><b>${n.toLocaleString()}</b> ${text}</button>`;
@@ -168,7 +172,7 @@ function renderCloseStrip(c) {
     item(c.priceNeeded, "price needed", c.priceNeeded ? "var(--yel)" : "var(--grn)", "transactions:price") +
     item(c.toCategorise, "to categorise", c.toCategorise ? "var(--yel)" : "var(--grn)", "transactions:uncat") +
     item(c.toReview, "to review", c.toReview ? "var(--red)" : "var(--grn)", "transactions:review") +
-    `<button class="cs-i" data-go="reconciliation"><span class="cs-d" style="background:var(--muted)"></span>Reconciliation not run</button>`;
+    reconChip(c.reconciliation);
   $("#close-strip").querySelectorAll("[data-go]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -277,6 +281,7 @@ async function renderDashboard(ct) {
             <div><span>Tax Engine</span><span class="tm">${esc(d.status.method)}</span></div>
             <div><span>Engine warnings</span><span class="${d.status.warnings ? "warn" : "tm"}">${d.status.warnings}</span></div>
             <div><span>Reconciliation</span><span class="tm">${esc(d.status.reconciliation)}</span></div>
+            <div><span>Snapshots</span><span class="tm">${d.status.snapshots} taken</span></div>
           </div></div>
       </div>
     </div>`;
@@ -701,11 +706,14 @@ function showAccountForm(a) {
 }
 
 // ---------- Theme and start ----------
-function applyTheme(t) {
+// Appearance: "system" follows the computer's light/dark setting; saved in this browser only.
+function applyTheme(pref) {
+  const t = pref === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : pref;
   document.documentElement.dataset.theme = t;
   $("#theme-toggle").textContent = t === "dark" ? "☾" : "☀";
 }
 applyTheme(localStorage.getItem("cl-theme") || "dark");
+matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => localStorage.getItem("cl-theme") === "system" && applyTheme("system"));
 $("#theme-toggle").onclick = () => {
   const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
   localStorage.setItem("cl-theme", t);
@@ -954,6 +962,238 @@ async function renderJournal(ct) {
       ${a.lines.map((l) => `<tr><td class="mono">${esc(fmtDay(l.date))}</td><td>${esc(l.memo)}</td><td class="tm">${esc(l.sub)}</td><td class="r">${l.quantity ? `${qty(l.quantity)} ${esc(l.asset)}` : ""}</td><td class="r">${num(l.debit) ? usd(l.debit) : ""}</td><td class="r">${num(l.credit) ? usd(l.credit) : ""}</td></tr>`).join("")}
       </tbody></table></div></div>`).join("");
   }
+}
+
+
+// ---------- Reconciliation ----------
+S.rc = { cutoff: "" };
+const STATUS_CHIP = { MATCHED: ["grn", "Matched"], DIFFERENCE: ["yel", "Difference"], LEDGER_SHORTFALL: ["red", "Ledger shortfall"] };
+async function renderReconciliation(ct) {
+  const d = await api("GET", "/api/recon");
+  const run = d.run;
+  const st = d.status;
+  const stateLine =
+    st.state === "not_run" ? `<span class="tm">Not run yet.</span>`
+    : st.state === "stale" ? `<span class="warn">⚠ Out of date: transactions or recorded balances changed since the last run (${esc(dt(st.at))} UTC). Run it again.</span>`
+    : `<span class="${st.open ? "neg" : "pos"}">${st.open ? `${st.open} of ${st.total} not matched` : `✓ All ${st.total} matched`}</span> <span class="tm">· run ${esc(dt(st.at))} UTC${run.cutoff ? ` · as of ${esc(run.cutoff)}` : ""}</span>`;
+  ct.innerHTML = `<div class="ph"><div><h2>Reconciliation Engine</h2>
+      <div class="sub">The books against balances you have recorded from a real source: a custodian or exchange statement, a block explorer or a node. Tolerance ${esc(d.tolerance)} units (Settings).</div></div>
+      <div class="acts" style="align-items:center"><label style="margin:0">As of</label><input type="date" id="rc-cut" value="${esc(S.rc.cutoff)}" style="width:auto" title="Leave empty to use every balance's latest date" />
+      <button class="bt bt-g" id="rc-add">+ Record External Balance</button><button class="bt" id="rc-run">⟳ Run Reconciliation</button></div></div>
+    <div class="card"><h3>Results</h3><div class="sub">${stateLine}</div>
+      ${run && run.results.length ? `<div class="tw"><table><thead><tr><th>Asset</th><th>Wallet</th><th>As of</th><th class="r">Internal (books)</th><th class="r">External</th><th class="r">Diff</th><th class="r">%</th><th>Source</th><th>Status</th><th>Severity</th></tr></thead><tbody>
+        ${run.results.map((r) => `<tr><td><b>${esc(r.asset)}</b></td><td>${esc(r.wallet || "All wallets")}</td><td class="mono">${esc(r.asOf)}</td><td class="r">${qty(r.internal)}</td><td class="r">${qty(r.external)}</td>
+          <td class="r ${num(r.diff) ? "neg" : "tm"}">${qty(r.diff)}</td><td class="r">${r.pct === null ? "—" : num(r.pct).toFixed(2) + "%"}</td><td>${esc(r.source)}${r.evidence ? `<div class="tm" style="font-size:11px">${esc(r.evidence)}</div>` : ""}</td>
+          <td><span class="chip ${STATUS_CHIP[r.status][0]}">${STATUS_CHIP[r.status][1]}</span></td><td class="tm">${esc(r.severity)}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty">${d.balances.length ? "Run reconciliation to compare." : "Record an external balance (from a statement, explorer or node query), then run reconciliation."}</div>`}</div>
+    <div class="card"><h3>By asset: recorded external balances</h3><div class="sub">${plural(d.balances.length, "recorded balance")} · the latest per asset and wallet is used</div>
+      ${d.balances.length ? `<div class="tw"><table><thead><tr><th>Asset</th><th>Wallet</th><th class="r">Quantity</th><th>As of</th><th>Source</th><th>Evidence</th><th>Recorded</th><th></th></tr></thead><tbody>
+        ${d.balances.map((b) => `<tr><td><b>${esc(b.asset)}</b></td><td>${esc(b.wallet || "All wallets")}</td><td class="r">${qty(b.quantity)}</td><td class="mono">${esc(b.asOf)}</td><td>${esc(b.source)}</td><td class="tm">${esc(b.evidence)}</td><td class="mono tm">${esc(dt(b.recordedAt))}</td>
+          <td><button class="bt bt-g bt-sm" data-rm="${esc(b.id)}" title="Remove">✕</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty">None recorded yet.</div>`}</div>
+    <div class="card"><h3>By wallet & token: API balances</h3><div class="sub">Reading balances straight from each network comes with wallet syncing in step 4.</div></div>`;
+  $("#rc-cut").onchange = (e) => (S.rc.cutoff = e.target.value);
+  $("#rc-run").onclick = async () => {
+    try {
+      const r = await api("POST", "/api/recon/run", { cutoff: S.rc.cutoff || null });
+      toast(`Reconciliation run: ${plural(r.results.length, "balance")} compared`);
+      refresh();
+    } catch (e) { toast(e.message); }
+  };
+  $("#rc-add").onclick = () => {
+    modal("Record External Balance", `<div class="row2"><div><label>Asset</label><input name="asset" required list="rc-assets" placeholder="BTC" /><datalist id="rc-assets">${d.assets.map((a) => `<option>${esc(a)}</option>`).join("")}</datalist></div>
+      <div><label>Wallet</label><select name="wallet"><option value="">All wallets</option>${S.state.wallets.map((w) => `<option>${esc(w.name)}</option>`).join("")}</select></div></div>
+      <div class="row2"><div><label>Quantity</label><input name="quantity" required inputmode="decimal" placeholder="0.00" /></div><div><label>As of (end of day, UTC)</label><input name="asOf" type="date" required value="${new Date().toISOString().slice(0, 10)}" /></div></div>
+      <label>Source</label><select name="source">${d.sources.map((x) => `<option>${esc(x)}</option>`).join("")}</select>
+      <label>Evidence</label><input name="evidence" placeholder="e.g. statement no., explorer link, file name" />`, {
+      okText: "Record",
+      onOk: async (f) => {
+        const v = Object.fromEntries(f);
+        await api("POST", "/api/recon/balances", { ...v, quantity: v.quantity.replace(/,/g, "") });
+        toast("Balance recorded");
+        refresh();
+      },
+    });
+  };
+  ct.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => modal("Remove recorded balance?", "<p>The removal is written to the audit trail.</p>", { okText: "Remove", danger: true, onOk: async () => (await api("DELETE", `/api/recon/balances/${b.dataset.rm}`), refresh()) })));
+}
+
+// ---------- Prices ----------
+S.pr = { asset: null };
+function sparkline(points) {
+  if (points.length < 2) return "";
+  const xs = points.map((p) => new Date(p.date).getTime());
+  const ys = points.map((p) => num(p.price));
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const W = 600, H = 120;
+  const pts = points.map((p, i) => `${((xs[i] - x0) / (x1 - x0 || 1)) * (W - 8) + 4},${H - 4 - ((ys[i] - y0) / (y1 - y0 || 1)) * (H - 8)}`).join(" ");
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:120px"><polyline points="${pts}" fill="none" stroke="var(--pink)" stroke-width="2" /></svg>`;
+}
+async function renderPrices(ct) {
+  const d = await api("GET", "/api/prices");
+  if (!S.pr.asset || !d.tokens.some((t) => t.asset === S.pr.asset)) S.pr.asset = d.tokens[0]?.asset ?? null;
+  const sel = d.tokens.find((t) => t.asset === S.pr.asset);
+  const hist = d.rows.filter((r) => r.asset === S.pr.asset).sort((a, b) => a.date.localeCompare(b.date));
+  const badge = (t) => (t.status === "ok" ? `<span class="chip grn">recorded</span>` : t.status === "stale" ? `<span class="chip yel">stale · ${t.ageDays} days</span>` : `<span class="chip red">no price</span>`);
+  ct.innerHTML = `<div class="ph"><div><h2>Prices</h2><div class="sub">Recorded prices with source and date · ${plural(d.tokens.length, "token")} · ${plural(d.rows.length, "recorded price")} · base currency ${esc(d.base)}</div></div>
+      <div class="acts"><a class="bt bt-g" href="/api/prices/missing.csv">⬇ Missing prices CSV</a><button class="bt bt-g" id="pr-imp">⬆ Import CSV Prices</button><button class="bt" id="pr-add">+ Record Price</button></div></div>
+    <div class="card" style="padding:10px 16px"><span class="tm">Source:</span> prices you record or import (Asset, Date, Price). A transaction uses the price of its own UTC day, or up to ${d.matchDays} day${d.matchDays === 1 ? "" : "s"} before (Settings). Fetching prices automatically comes in step 4.</div>
+    ${d.tokens.length ? `<div class="tiles">${d.tokens.map((t) => `<div class="tile clk" data-a="${esc(t.asset)}" style="cursor:pointer;${t.asset === S.pr.asset ? "border-color:var(--pink)" : ""}">
+        <div style="display:flex;justify-content:space-between"><b>${esc(t.asset)}</b>${badge(t)}</div>
+        <div class="st-v" style="font-size:18px">${t.price ? price(t.price) : "—"}</div>
+        <div class="st-s">${t.date ? `as of ${esc(t.date)}` : "no recorded price"}${t.needed ? ` · <span class="warn">${t.needed} txn${t.needed === 1 ? "" : "s"} need a price</span>` : ""}</div></div>`).join("")}</div>` : ""}
+    ${sel ? `<div class="card"><h3>${esc(sel.asset)} Price History</h3><div class="sub">${plural(hist.length, "recorded price")}</div>
+      ${hist.length ? sparkline(hist) : `<div class="tm">No recorded prices for this token. Its value can't be shown until you record or import one.</div>`}</div>` : ""}
+    <div class="card"><h3>Recorded Prices</h3><div class="sub">The latest per token is used for current valuations; each transaction uses the price of its own day</div>
+      ${d.rows.length ? `<div class="tw"><table><thead><tr><th>Date</th><th>Asset</th><th class="r">Price</th><th>Source</th><th></th></tr></thead><tbody>
+        ${d.rows.map((r) => `<tr><td class="mono">${esc(r.date)}</td><td><b>${esc(r.asset)}</b></td><td class="r">${price(r.price)}</td><td class="tm">${esc(r.source)}</td>
+          <td style="white-space:nowrap"><button class="bt bt-g bt-sm" data-ed="${esc(r.asset)}|${esc(r.date)}">✎</button><button class="bt bt-g bt-sm" data-rm="${esc(r.asset)}|${esc(r.date)}">✕</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty"><h3>💰 No recorded prices yet</h3><p>Add prices for specific dates, useful for period-end valuations and audit prices. Record the source for each.</p></div>`}</div>`;
+  ct.querySelectorAll("[data-a]").forEach((t) => (t.onclick = () => ((S.pr.asset = t.dataset.a), renderPrices(ct))));
+  $("#pr-imp").onclick = importPricesCsv;
+  const form = (r) => modal(r ? "Edit Price" : "Record Price", `<div class="row2"><div><label>Asset</label><input name="asset" required value="${esc(r?.asset || S.pr.asset || "")}" ${r ? "readonly" : ""} /></div>
+      <div><label>Date</label><input name="date" type="date" required value="${esc(r?.date || new Date().toISOString().slice(0, 10))}" ${r ? "readonly" : ""} /></div></div>
+      <label>Price in ${esc(d.base)} (one unit)</label><input name="price" required inputmode="decimal" value="${esc(r?.price)}" />
+      <label>Source</label><input name="source" required value="${esc(r?.source || "")}" placeholder="e.g. CoinMarketCap daily close, exchange statement" />`, {
+    okText: "Save",
+    onOk: async (f) => {
+      const v = Object.fromEntries(f);
+      await api("POST", "/api/prices", { ...v, price: v.price.replace(/,/g, "") });
+      toast("Price saved");
+      refresh();
+    },
+  });
+  $("#pr-add").onclick = () => form();
+  ct.querySelectorAll("[data-ed]").forEach((b) => (b.onclick = () => { const [a, dd] = b.dataset.ed.split("|"); form(d.rows.find((r) => r.asset === a && r.date === dd)); }));
+  ct.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => {
+    const [a, dd] = b.dataset.rm.split("|");
+    modal("Remove price?", `<p>Remove the ${esc(a)} price on ${esc(dd)}?</p>`, { okText: "Remove", danger: true, onOk: async () => (await api("DELETE", `/api/prices?${qs({ asset: a, date: dd })}`), refresh()) });
+  }));
+}
+
+// ---------- Audit Trail ----------
+S.au = { entity: "", search: "" };
+async function renderAudit(ct) {
+  const d = await api("GET", "/api/audit");
+  const entities = [...new Set(d.entries.map((e) => e.entity))].sort();
+  const c = d.chain;
+  const chainText = c.firstBroken >= 0 ? `<span class="neg">⚠ The chain is broken at entry ${c.firstBroken + 1}: an entry was changed or removed outside the app.</span>`
+    : `<span class="pos">✓ Chain intact</span>${c.unhashed ? ` <span class="tm">(${c.unhashed} older entries from before hashing)</span>` : ""}`;
+  ct.innerHTML = `<div class="ph"><div><h2>Audit Trail & Snapshots</h2><div class="sub">${plural(c.total, "entry").replace("entrys", "entries")} · ${plural(d.snapshots.length, "snapshot")} · ${chainText}</div></div>
+      <div class="acts"><button class="bt" id="au-snap">📸 Take Snapshot</button></div></div>
+    ${d.snapshots.length ? `<div class="card"><h3>Snapshots</h3><div class="sub">A fingerprint (SHA-256) of the books at a moment, to prove later they haven't changed</div><div class="tw"><table><thead><tr><th>Taken</th><th>Label</th><th class="r">Transactions</th><th class="r">Wallets</th><th class="r">Prices</th><th>Hash</th></tr></thead><tbody>
+      ${d.snapshots.map((x) => `<tr><td class="mono">${esc(dt(x.at))}</td><td>${esc(x.label)}</td><td class="r">${x.counts.transactions}</td><td class="r">${x.counts.wallets}</td><td class="r">${x.counts.prices}</td><td class="mono" title="${esc(x.hash)}">${esc(x.hash.slice(0, 16))}…</td></tr>`).join("")}</tbody></table></div></div>` : ""}
+    <div style="display:flex;gap:8px;margin-bottom:10px"><select id="au-ent" style="width:auto"><option value="">All entities</option>${entities.map((e) => `<option ${e === S.au.entity ? "selected" : ""}>${esc(e)}</option>`).join("")}</select>
+      <input id="au-q" placeholder="Search details…" value="${esc(S.au.search)}" style="max-width:280px" /></div>
+    <div class="card" style="padding:0"><div class="tw" id="au-tbl"></div></div>`;
+  const draw = () => {
+    const q = S.au.search.toLowerCase();
+    const rows = d.entries.filter((e) => (!S.au.entity || e.entity === S.au.entity) && (!q || `${e.action} ${e.entity} ${e.details}`.toLowerCase().includes(q)));
+    $("#au-tbl").innerHTML = rows.length ? `<table><thead><tr><th>Timestamp (UTC)</th><th>Action</th><th>Entity</th><th>Details</th><th>User</th><th>Hash</th></tr></thead><tbody>
+      ${rows.map((e) => `<tr><td class="mono">${esc(e.at.slice(0, 19).replace("T", " "))}</td><td><span class="chip">${esc(e.action)}</span></td><td>${esc(e.entity)}</td><td>${esc(e.details)}</td><td class="tm">${esc(e.user || "—")}</td><td class="mono tm" title="${esc(e.hash || "")}">${e.hash ? esc(e.hash.slice(0, 10)) + "…" : "—"}</td></tr>`).join("")}</tbody></table>`
+      : `<div class="empty">No audit entries match.</div>`;
+  };
+  draw();
+  $("#au-ent").onchange = (e) => ((S.au.entity = e.target.value), draw());
+  $("#au-q").oninput = (e) => ((S.au.search = e.target.value), draw());
+  $("#au-snap").onclick = () => modal("Take Snapshot", `<label>Label</label><input name="label" placeholder="e.g. Month-end close, November 2024" />`, {
+    okText: "Take Snapshot",
+    onOk: async (f) => { const r = await api("POST", "/api/snapshots", { label: f.get("label") }); toast(`Snapshot taken: ${r.hash.slice(0, 12)}…`); refresh(); },
+  });
+}
+
+// ---------- Database ----------
+const bytes = (n) => (n === null || n === undefined ? "—" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+async function renderDatabase(ct) {
+  const d = await api("GET", "/api/database");
+  ct.innerHTML = `<div class="ph"><div><h2>Database Management</h2><div class="sub">${esc(d.engine)} · ${d.autoSave ? "Active: every change is saved straight away" : "Not saved"}</div></div>
+      <div class="acts"><a class="bt bt-g" href="/api/transactions.csv">📄 Export CSV</a><a class="bt" href="/api/backup">💾 Download Backup</a></div></div>
+    <div class="tiles">${tileHtml("Storage Engine", "JSON file", "On this computer")}${tileHtml("Auto-Save", d.autoSave ? "Active" : "Off", d.autoSave ? "Every change saved instantly" : "Memory only")}
+      ${tileHtml("Total Records", d.totalRecords.toLocaleString(), `Across ${d.tables.length} tables`)}${tileHtml("Data Size", bytes(d.fileBytes), `${d.saves} saves since the app started · last ${d.lastSave ? esc(dt(d.lastSave)) : "—"}`)}</div>
+    <div class="grid g2" style="align-items:start"><div>
+      <div class="card"><h3>Data Tables</h3><table><thead><tr><th>Table</th><th class="r">Records</th><th class="r">Est. Size</th></tr></thead><tbody>
+        ${d.tables.map((t) => `<tr><td>${esc(t.table)}</td><td class="r">${t.records.toLocaleString()}</td><td class="r">${bytes(t.bytes)}</td></tr>`).join("")}</tbody></table></div>
+      <div class="card"><h3>💾 Where your books are saved</h3><div class="sub">Only on this computer. Download a backup regularly and keep it somewhere safe.</div>
+        <div class="mono" style="word-break:break-all">${esc(d.file || "Not saved to a file")}</div></div></div>
+    <div>
+      <div class="card"><h3>📦 Backup & Restore</h3><div class="sub">Download a backup file, or restore from one. Useful for moving to another computer.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><a class="bt bt-g" href="/api/backup">⬇ Download JSON Backup</a><button class="bt bt-g" id="db-restore">⬆ Restore from JSON</button>
+        <button class="bt bt-g" id="db-undo" ${d.canUndoRestore ? "" : "disabled"}>↶ Undo last restore</button><a class="bt bt-g" href="/api/transactions.csv">📄 Export Transactions CSV</a></div>
+        <p class="tm" style="font-size:12px">A backup is checked fully before it's restored; a file with any problem restores nothing.</p></div>
+      <div class="card" style="border-color:var(--red)"><h3>⚠️ Danger Zone</h3><div class="sub">Clear every wallet, transaction, price and setting. The audit trail is kept, and a copy of the current file is saved next to it first.</div>
+        <button class="bt bt-danger" id="db-clear">🗑️ Clear Entire Database</button></div></div></div>
+    <div class="card"><h3>Database Activity Log</h3>${d.log.length ? `<table><thead><tr><th>Timestamp (UTC)</th><th>Action</th><th>Details</th></tr></thead><tbody>
+      ${d.log.map((l) => `<tr><td class="mono">${esc(dt(l.at))}</td><td>${esc(l.action)}</td><td class="tm">${esc(l.details)}</td></tr>`).join("")}</tbody></table>` : `<div class="tm">No backups, restores or clears yet. Changes are saved automatically.</div>`}</div>`;
+  $("#db-restore").onclick = async () => {
+    const f = await pickFile(".json,application/json");
+    if (!f) return;
+    let body;
+    try { body = JSON.parse(await f.text()); } catch { return toast("That file isn't a JSON backup."); }
+    modal("Restore this backup?", `<p>Your current books are replaced by <b>${esc(f.name)}</b>. You can undo this afterwards.</p>`, {
+      okText: "Restore", danger: true,
+      onOk: async () => { const r = await api("POST", "/api/restore", body); toast(`Restored ${plural(r.restored.transactions, "transaction")}`); refresh(); },
+    });
+  };
+  $("#db-undo").onclick = () => modal("Undo last restore?", "<p>Puts back the books from just before the last restore.</p>", {
+    okText: "Undo restore", onOk: async () => { await api("POST", "/api/restore/undo"); toast("Restore undone"); refresh(); },
+  });
+  $("#db-clear").onclick = () => modal("Clear Entire Database?", `<p>This empties your books. Type <b>CLEAR</b> to confirm.</p><input name="confirm" autocomplete="off" />`, {
+    okText: "Clear everything", danger: true,
+    onOk: async (f) => { await api("POST", "/api/clear", { confirm: f.get("confirm") }); toast("Books cleared"); refresh(); },
+  });
+}
+
+// ---------- Settings ----------
+const LABEL_HELP = {
+  income: "Generic crypto income, taxed at value when received", staking: "Staking reward (income)", mining: "Mining reward (income)", airdrop: "Airdrop (income)",
+  interest: "Interest or lending yield (income)", gift_in: "Gift received", gift_out: "Gift given (removed at cost, expensed)", lost: "Lost or stolen (removed at cost, expensed)",
+  cost: "Payment for goods or services (a disposal at market value, plus an expense)", internal_transfer: "Move between your own wallets (not taxable)",
+};
+async function renderSettings(ct) {
+  const d = await api("GET", "/api/settings/summary");
+  const s = d.settings;
+  const tax = await api("GET", "/api/tax");
+  const years = [...new Set([...tax.years, new Date().getUTCFullYear()])].sort();
+  const theme = localStorage.getItem("cl-theme") || "dark";
+  ct.innerHTML = `<div class="ph"><div><h2>Settings</h2><div class="sub">How the books are calculated and shown. Every change is written to the audit trail.</div></div>
+      <div class="acts"><button class="bt" id="st-save">Save settings</button></div></div>
+    <div class="grid g2" style="align-items:start"><div>
+      <div class="card"><h3>Tax Configuration</h3>
+        <label>Cost Basis Method</label><select id="st-method">${[["FIFO", "FIFO (first in, first out)"], ["LIFO", "LIFO (last in, first out)"], ["HIFO", "HIFO (highest cost first)"]].map(([v, n]) => `<option value="${v}" ${s.method === v ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <label>Lot pooling</label><select id="st-pool"><option value="wallet" ${s.pooling === "wallet" ? "selected" : ""}>Per wallet (each wallet has its own lots)</option><option value="universal" ${s.pooling === "universal" ? "selected" : ""}>Universal (one pool per asset)</option></select>
+        <label>Jurisdiction</label><select disabled><option>United States (long-term after 365 days)</option></select>
+        <label>Tax Year</label><select id="st-year"><option value="">Latest year with a disposal</option>${years.map((y) => `<option ${s.taxYear === y ? "selected" : ""}>${y}</option>`).join("")}</select>
+        <label>Base Currency</label><select disabled><option>USD</option></select>
+        <p class="tm" style="font-size:12px">Only the US and USD are supported so far.</p></div>
+      <div class="card"><h3>Transaction prices</h3>
+        <label>Use a recorded price up to this many days before the transaction</label><input id="st-match" type="number" min="0" max="7" value="${s.priceMatchDays}" />
+        <p class="tm" style="font-size:12px">0 = only a price recorded for the transaction's own UTC day.</p>
+        <label>Flag a token's latest price as stale after (days)</label><input id="st-stale" type="number" min="1" max="3650" value="${s.priceStaleDays}" /></div>
+      <div class="card"><h3>Reconciliation</h3>
+        <label>Tolerance (units of the asset)</label><input id="st-tol" value="${esc(s.reconTolerance)}" inputmode="decimal" />
+        <p class="tm" style="font-size:12px">A difference up to this is counted as matched. Default 0.00000001 (one satoshi).</p></div>
+    </div><div>
+      <div class="card"><h3>Appearance</h3><select id="st-theme">${[["system", "Match my system"], ["light", "Light"], ["dark", "Dark"]].map(([v, n]) => `<option value="${v}" ${theme === v ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <p class="tm" style="font-size:12px">Saved in this browser only; it doesn't change your books.</p></div>
+      <div class="card"><h3>Labels (${d.labels.length})</h3><div class="sub">Set on a transaction to change how it's treated</div>
+        ${d.labels.map((l) => `<div style="display:flex;gap:10px;padding:4px 0"><span class="chip pink" style="min-width:120px;text-align:center">${esc(l)}</span><span class="tm" style="font-size:12.5px">${esc(LABEL_HELP[l] || "")}</span></div>`).join("")}</div>
+      <div class="card"><h3>Contacts (${S.state.contacts.length})</h3>${S.state.contacts.slice(0, 8).map((c) => `<span class="chip" style="margin:2px">${esc(c.name)}</span>`).join("") || `<span class="tm">None yet.</span>`}
+        <div style="margin-top:8px"><a href="#contacts">Manage contacts →</a></div></div>
+      <div class="card"><h3>Data Summary</h3><div class="status-list">${Object.entries(d.counts).map(([k, v]) => `<div><span>${esc({ wallets: "Connections", transactions: "Transactions", contacts: "Contacts", accounts: "GL accounts", prices: "Recorded prices", extBalances: "External balances", audit: "Audit entries", snapshots: "Snapshots" }[k] || k)}</span><span class="tm">${v.toLocaleString()}</span></div>`).join("")}</div></div>
+    </div></div>`;
+  $("#st-theme").onchange = (e) => { localStorage.setItem("cl-theme", e.target.value); applyTheme(e.target.value); };
+  $("#st-save").onclick = async () => {
+    try {
+      await api("PUT", "/api/settings", {
+        method: $("#st-method").value, pooling: $("#st-pool").value, taxYear: $("#st-year").value ? Number($("#st-year").value) : null,
+        priceMatchDays: Number($("#st-match").value), priceStaleDays: Number($("#st-stale").value), reconTolerance: $("#st-tol").value.trim(),
+      });
+      S.tax.method = null;
+      S.tax.year = null;
+      toast("Settings saved");
+      refresh();
+    } catch (e) { toast(e.message); }
+  };
 }
 
 // ---------- Start ----------

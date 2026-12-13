@@ -72,7 +72,7 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
       contacts: b.contacts,
       accounts: [...b.accounts].sort((x, y) => x.code.localeCompare(y.code)),
       options: { walletTypes: WALLET_TYPES, networks: NETWORKS, labels: TX_LABELS, accountGroups: ACCOUNT_GROUPS },
-      leftToClose: closeStrip(transactionRows(b)),
+      leftToClose: closeStrip(transactionRows(b), b),
       counts: { transactions: b.transactions.length, prices: b.prices.length, audit: b.audit.length },
     };
   });
@@ -125,7 +125,7 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
   // ---- Transactions ----
   app.get("/api/transactions", async () => {
     const rows = transactionRows(B());
-    return { rows: rows.reverse(), leftToClose: closeStrip(rows) };
+    return { rows: rows.reverse(), leftToClose: closeStrip(rows, B()) };
   });
 
   const checkRefs = (t: z.infer<typeof TxInput>) => {
@@ -340,7 +340,7 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
   });
   app.get("/api/tax", async (req, reply) => {
     const q = TaxQuery.parse(req.query);
-    const data = taxEngine(B(), q.method ?? B().settings.method, q.year);
+    const data = taxEngine(B(), q.method ?? B().settings.method, q.year ?? B().settings.taxYear ?? undefined);
     if (q.csv) return sendCsv(reply, `${q.csv}-${data.year}-${data.method}`, reportCsv(q.csv, data)!);
     return data;
   });

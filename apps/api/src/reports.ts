@@ -405,7 +405,7 @@ export function taxEngine(books: Books, method: CostBasisMethod, year?: number) 
     .filter(Boolean);
 
   return {
-    method, jurisdiction: books.settings.jurisdiction, year: y, years: years.length ? years : [y],
+    method, jurisdiction: books.settings.jurisdiction, year: y, years: [...new Set([...years, y])].sort(),
     tiles: { shortTermGains: part("short", true), shortTermLosses: part("short", false), longTermGains: part("long", true), longTermLosses: part("long", false) },
     summary: {
       proceeds: s(sum(ds.map((x) => x.proceeds))), costBasis: s(sum(ds.map((x) => x.costBasis))), net: s(sum(ds.map((x) => x.gain))),

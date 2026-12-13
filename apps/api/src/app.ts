@@ -19,6 +19,7 @@ import {
   type Transaction,
 } from "@cryptoledger/core";
 import { parseGenericCsv, parsePricesCsv } from "@cryptoledger/importers";
+import { registerAdminRoutes } from "./routes-admin.js";
 import { registerBookRoutes } from "./routes.js";
 import { BookStore } from "./store.js";
 
@@ -103,6 +104,7 @@ export function buildApp(opts: AppOptions = {}): FastifyInstance {
     tx: asset(samples["transactions.csv"]!),
     prices: asset(samples["prices.csv"]!),
   });
+  registerAdminRoutes(app, store);
 
   app.post("/transactions/import", async (req, reply) => {
     const { wallet } = z.object({ wallet: z.string().optional() }).parse(req.query);

@@ -68,7 +68,21 @@ Every page shows the "Left to close" strip: prices needed, transactions to categ
   losses; tabs Summary (with disposals by month), Disposals (Form 8949-style CSV), Open Lots, Wash
   Sales (information only).
 - **Journal Entries:** every double-entry journal entry with a BALANCED check, by date or by GL account.
-- The other pages list what they will hold and arrive in the next steps.
+- **Reconciliation:** record balances from a statement, explorer or node (asset, wallet, quantity,
+  date, source, evidence), then Run Reconciliation: each is compared with what the books hold at
+  the end of that day (Matched / Difference / Ledger shortfall). Results go out of date when the
+  books change; the "Left to close" strip shows the state.
+- **Prices:** a card per token (recorded, stale or missing), price history, the recorded prices
+  table; record, edit, remove, import CSV, and download the missing prices as a CSV to fill in.
+- **Audit Trail:** every change, with a SHA-256 hash chain that shows if an entry was altered;
+  snapshots fingerprint the books at a moment (e.g. month-end close).
+- **Database:** where the books are saved, table sizes, JSON backup download, restore (checked in
+  full first), undo restore, and a Danger Zone clear that keeps a copy and the audit trail.
+- **Settings:** cost basis method, lot pooling, tax year, price matching days, stale-price days,
+  reconciliation tolerance, appearance, labels and a data summary.
+- If `data/books.json` fails its checks when the app starts, the app stops and leaves the file
+  untouched rather than loading part of it.
+- DeFi Positions and Integrations list what they will hold and arrive in step 4.
 
 Your books are saved to `data/books.json` in this folder after every change, so they are still
 there after a restart. That folder is never committed to git. Set `DATA_FILE` to keep them elsewhere.

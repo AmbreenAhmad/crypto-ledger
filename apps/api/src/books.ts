@@ -12,6 +12,7 @@ import {
   type PriceLookup,
   type Warning,
 } from "@cryptoledger/core";
+import { reconStatus } from "./recon.js";
 import { toEngineTx, type Books, type StoredTx } from "./store.js";
 
 /**
@@ -22,9 +23,9 @@ import { toEngineTx, type Books, type StoredTx } from "./store.js";
 const str = (v?: Decimal) => (v === undefined ? null : v.toString());
 const REVIEW_CODES = new Set<Warning["code"]>(["MISSING_BASIS", "UNSUPPORTED", "UNBALANCED"]);
 
-/** Price table for engine lookups (a price counts for 2 days after its date). */
+/** Price table for engine lookups: a price counts from its UTC day until `priceMatchDays` days later. */
 export function priceTable(books: Books): PriceTable {
-  const t = new PriceTable();
+  const t = new PriceTable((books.settings.priceMatchDays + 1) * 86_400_000 - 1);
   for (const p of books.prices) t.set(p.asset, new Date(`${p.date}T00:00:00Z`), p.price);
   return t;
 }
@@ -162,12 +163,12 @@ export function transactionRows(books: Books, c: Computed = compute(books)): TxR
 }
 
 /** Counts for the "Left to close" strip shown on every page. */
-export function closeStrip(rows: TxRow[]) {
+export function closeStrip(rows: TxRow[], books: Books) {
   return {
     priceNeeded: rows.filter((r) => r.status.priceNeeded).length,
     toCategorise: rows.filter((r) => !r.status.categorized).length,
     toReview: rows.filter((r) => r.status.review).length,
-    reconciliation: "not_run" as const,
+    reconciliation: reconStatus(books),
   };
 }
 
@@ -188,7 +189,7 @@ export function dashboard(books: Books) {
 
   // Tax summary: the latest year with a disposal, else this year.
   const years = c.result.disposals.map((x) => x.disposedAt.getUTCFullYear());
-  const year = years.length ? Math.max(...years) : now.getUTCFullYear();
+  const year = books.settings.taxYear ?? (years.length ? Math.max(...years) : now.getUTCFullYear());
   const inYear = c.result.disposals.filter((x) => x.disposedAt.getUTCFullYear() === year);
   const part = (term: "short" | "long", sign: 1 | -1) =>
     sum(inYear.filter((x) => x.term === term && (sign > 0 ? x.gain.gt(0) : x.gain.lt(0))).map((x) => x.gain));
@@ -197,7 +198,7 @@ export function dashboard(books: Books) {
   for (const t of books.transactions) txCount.set(t.wallet, (txCount.get(t.wallet) ?? 0) + 1);
 
   return {
-    leftToClose: closeStrip(rows),
+    leftToClose: closeStrip(rows, books),
     tiles: {
       totalPortfolio: total.toString(),
       unrealized: unrealized.toString(),
@@ -240,7 +241,11 @@ export function dashboard(books: Books) {
       auditEntries: books.audit.length,
       recordedPrices: books.prices.length,
       method: books.settings.method,
-      reconciliation: "Not run",
+      reconciliation: (() => {
+        const r = reconStatus(books);
+        return r.state === "not_run" ? "Not run" : r.state === "stale" ? "Out of date" : r.open ? `${r.open} of ${r.total} not matched` : `All ${r.total} matched`;
+      })(),
+      snapshots: books.snapshots.length,
       warnings: c.result.warnings.length,
     },
   };

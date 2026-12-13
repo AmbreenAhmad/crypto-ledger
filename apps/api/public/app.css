@@ -95,7 +95,7 @@ a { color: var(--pink-l); }
 .pos { color: var(--grn); } .neg { color: var(--red); } .warn { color: var(--yel); } .tm { color: var(--muted); }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
 
-.bt { font: inherit; font-size: 13px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--pink); background: var(--pink); color: #1a0710; font-weight: 600; cursor: pointer; transition: transform .15s var(--ease), box-shadow .2s; white-space: nowrap; }
+.bt { text-decoration: none; display: inline-block; font: inherit; font-size: 13px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--pink); background: var(--pink); color: #1a0710; font-weight: 600; cursor: pointer; transition: transform .15s var(--ease), box-shadow .2s; white-space: nowrap; }
 .bt:hover { box-shadow: var(--shadow); transform: translateY(-1px); }
 .bt-g { background: transparent; color: var(--t2); border-color: var(--border); font-weight: 500; }
 .bt-g:hover { border-color: var(--pink); color: var(--text); }
