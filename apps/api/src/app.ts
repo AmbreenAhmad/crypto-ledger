@@ -22,6 +22,7 @@ import { parseGenericCsv, parsePricesCsv } from "@cryptoledger/importers";
 import { registerAdminRoutes } from "./routes-admin.js";
 import { Auth, registerAuth } from "./auth.js";
 import { KeyStore } from "./evm-history.js";
+import { looksLikeAddress } from "./live.js";
 import { registerLiveRoutes } from "./routes-live.js";
 import { registerBookRoutes } from "./routes.js";
 import type { Fetch } from "./live.js";
@@ -48,6 +49,13 @@ export interface AppOptions {
 export function buildApp(opts: AppOptions = {}): FastifyInstance {
   const app = Fastify({ logger: false });
   const store = new BookStore(opts.dataFile);
+  // Wallets saved with the address typed into the Name box get it as their address.
+  const fixed = store.books.wallets.filter((w) => !w.address && looksLikeAddress(w.network, w.name));
+  for (const w of fixed) {
+    w.address = w.name.trim();
+    store.audit("update", "wallet", `Used the name of "${w.name}" as its address (it was a ${w.network} address)`);
+  }
+  if (fixed.length) store.save();
   let transactions: Transaction[] = [];
   let prices = new PriceTable();
   let importSeq = 0;

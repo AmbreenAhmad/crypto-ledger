@@ -139,7 +139,7 @@ label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px
 .wallets { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .wcard { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; border-top: 3px solid var(--c, var(--pink)); animation: rise .45s var(--ease) both; transition: transform .2s var(--ease), box-shadow .2s; }
 .wcard:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
-.wcard .wn { font-weight: 700; font-size: 15px; }
+.wcard .wn { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; min-width: 0; }
 .wcard .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; margin: 10px 0; }
 .wcard .kv span:nth-child(odd) { color: var(--muted); }
 .wcard .acts { display: flex; gap: 6px; flex-wrap: wrap; }

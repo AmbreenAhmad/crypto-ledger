@@ -1,3 +1,4 @@
+import { looksLikeAddress } from "./live.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { toCsv } from "@cryptoledger/core";
@@ -80,8 +81,11 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
   app.get("/api/dashboard", async () => dashboard(B()));
 
   // ---- Wallet/Bank Connection ----
+  // An address typed into the Name box (and none in Address) is used as the address.
+  const withAddress = <T extends { name: string; network: string; address: string }>(input: T): T =>
+    !input.address && looksLikeAddress(input.network, input.name) ? { ...input, address: input.name.trim() } : input;
   app.post("/api/wallets", async (req) => {
-    const input = WalletInput.parse(req.body);
+    const input = withAddress(WalletInput.parse(req.body));
     if (B().wallets.some((w) => w.name.toLowerCase() === input.name.toLowerCase()))
       throw new HttpError(409, `A connection named "${input.name}" already exists`);
     const w: Wallet = {
@@ -98,7 +102,7 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
     const { id } = Id.parse(req.params);
     const w = B().wallets.find((x) => x.id === id);
     if (!w) throw notFound("Connection");
-    const input = WalletInput.parse(req.body);
+    const input = withAddress(WalletInput.parse(req.body));
     if (B().wallets.some((x) => x.id !== id && x.name.toLowerCase() === input.name.toLowerCase()))
       throw new HttpError(409, `A connection named "${input.name}" already exists`);
     if (input.name !== w.name) for (const t of B().transactions) if (t.wallet === w.name) t.wallet = input.name;
