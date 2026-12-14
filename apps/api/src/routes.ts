@@ -112,18 +112,15 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
   });
   app.delete("/api/wallets/:id", async (req) => {
     const { id } = Id.parse(req.params);
-    const { withTransactions } = z.object({ withTransactions: z.enum(["true", "false"]).default("false") }).parse(req.query);
     const w = B().wallets.find((x) => x.id === id);
     if (!w) throw notFound("Connection");
+    // A wallet's transactions are always deleted first, then the wallet itself.
     const own = B().transactions.filter((t) => t.wallet === w.name).length;
+    B().transactions = B().transactions.filter((t) => t.wallet !== w.name);
+    if (own) store.audit("delete", "transaction", `Deleted ${own} transactions of "${w.name}" (wallet being deleted)`);
     B().wallets = B().wallets.filter((x) => x.id !== id);
-    if (withTransactions === "true") B().transactions = B().transactions.filter((t) => t.wallet !== w.name);
-    store.audit(
-      "delete",
-      "wallet",
-      `Deleted connection "${w.name}"; ${withTransactions === "true" ? `deleted its ${own} transactions` : `kept its ${own} transactions`}`,
-    );
-    return done({ deleted: true, transactionsDeleted: withTransactions === "true" ? own : 0 });
+    store.audit("delete", "wallet", `Deleted connection "${w.name}"`);
+    return done({ deleted: true, transactionsDeleted: own });
   });
 
   // ---- Transactions ----

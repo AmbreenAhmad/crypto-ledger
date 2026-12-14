@@ -63,7 +63,7 @@ Every page shows the "Left to close" strip: prices needed, transactions to categ
 - **Dashboard:** Total Portfolio, Realized P&L, Transactions, Total Fees; Holdings by Asset (or by
   wallet & token); Connection Distribution; Tax Summary; System Status.
 - **Wallet/Bank Connection:** add, edit and delete wallets, exchange and bank accounts (name, type,
-  network, address, color). Deleting asks whether to delete or keep its transactions. **Check
+  network, address, color). Deleting a wallet deletes its transactions first, then the wallet (one confirmation shows how many). **Check
   on-chain** / **Refresh balances** read the current balance of Bitcoin (mempool.space), Stellar
   (Horizon, all assets) and EVM wallets (Ethereum, Base, Arbitrum One, Optimism, Polygon PoS, BNB
   Smart Chain, Avalanche C-Chain via publicnode.com: the coin plus the main tokens such as USDC, USDT,

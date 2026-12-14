@@ -373,33 +373,14 @@ function showWalletForm(w) {
 
 function deleteWallet(w, counts) {
   const n = counts[w.name] || 0;
-  modal("Delete wallet?", `<p>This removes <b>${esc(w.name)}</b> from your connections.</p>`, {
-    okText: "Continue",
+  modal("Delete wallet?", `<p>This deletes <b>${esc(w.name)}</b>${n ? ` and its <b>${plural(n, "transaction")}</b>. The transactions are deleted first, then the wallet` : ""}.</p>
+    ${n ? `<p class="tm">This can't be undone. To keep a copy, press <a href="/api/backup">Download Backup</a> first.</p>` : ""}`, {
+    okText: n ? `Delete wallet and ${plural(n, "transaction")}` : "Delete wallet",
     danger: true,
     onOk: async () => {
-      if (!n) {
-        await api("DELETE", `/api/wallets/${w.id}?withTransactions=false`);
-        toast(`Deleted "${w.name}"`);
-        return refresh();
-      }
-      setTimeout(() =>
-        modal("Delete its transactions too?", `<p><b>${esc(w.name)}</b> has ${plural(n, "transaction")}.</p>
-          <p class="tm">Delete them too, or keep them in your books (they stay listed under the old wallet name).</p>`, {
-          okText: `Delete ${plural(n, "transaction")}`,
-          danger: true,
-          extra: `<button type="button" class="bt bt-g" id="keep">Keep transactions</button>`,
-          onOk: async () => {
-            await api("DELETE", `/api/wallets/${w.id}?withTransactions=true`);
-            toast(`Deleted "${w.name}" and ${plural(n, "transaction")}`);
-            refresh();
-          },
-        }) && ($("#keep").onclick = async () => {
-          closeModal();
-          await api("DELETE", `/api/wallets/${w.id}?withTransactions=false`);
-          toast(`Deleted "${w.name}"; kept its transactions`);
-          refresh();
-        }),
-      );
+      const r = await api("DELETE", `/api/wallets/${w.id}`);
+      toast(r.transactionsDeleted ? `Deleted "${w.name}" and ${plural(r.transactionsDeleted, "transaction")}` : `Deleted "${w.name}"`);
+      refresh();
     },
   });
 }
