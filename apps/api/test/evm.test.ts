@@ -54,6 +54,8 @@ function fakeEtherscan(opts: { pageSize?: number; chainRefused?: number } = {}) 
   return { f, urls };
 }
 
+const stored0 = (res: { json: () => { transactions: { date: string }[] } }) => res.json().transactions;
+
 describe("EVM transaction history (Etherscan)", () => {
   it("needs a key, imports coin, internal and token activity once, and skips spam", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cl-evm-"));
@@ -76,6 +78,8 @@ describe("EVM transaction history (Etherscan)", () => {
     const r = (await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json();
     expect(r).toMatchObject({ imported: 4, alreadyThere: 0, read: { transactions: 3, internal: 1, tokenTransfers: 2 }, truncated: false, skippedTokens: 1 });
     expect(net.urls.every((u) => u.includes("chainid=1&"))).toBe(true);
+    const dates = stored0(await app.inject({ url: "/api/backup" })).map((t: { date: string }) => t.date).sort();
+    expect([r.from, r.to]).toEqual([dates[0], dates.at(-1)]);
 
     const stored = (await app.inject({ url: "/api/backup" })).json().transactions;
     const s = Object.fromEntries(stored.map((t: { txHash: string }) => [t.txHash, t]));
@@ -88,7 +92,7 @@ describe("EVM transaction history (Etherscan)", () => {
 
     // Running it again adds nothing.
     const again = (await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json();
-    expect(again).toMatchObject({ imported: 0, alreadyThere: 4 });
+    expect(again).toMatchObject({ imported: 0, alreadyThere: 4, from: null, to: null });
   });
 
   it("refuses wallets that aren't EVM, a wrong key, and networks outside the free plan", async () => {
