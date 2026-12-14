@@ -83,13 +83,22 @@ export const ADDRESS_RULES: Record<string, RegExp> = {
   evm: /^0x[0-9a-fA-F]{40}$/,
 };
 
+/** True when the text is a valid address for the network (Bitcoin, Stellar or EVM). */
+export function looksLikeAddress(network: string, text: string): boolean {
+  const rule = network in EVM_RPC ? ADDRESS_RULES.evm : ADDRESS_RULES[network];
+  return !!rule && rule.test(text.trim());
+}
+
 /** Which networks the app can read, and why not otherwise. */
 export function readable(network: string, address: string): { ok: true } | { ok: false; why: string } {
   const evm = network in EVM_RPC;
   if (network !== "Bitcoin" && network !== "Stellar" && !evm) return { ok: false, why: `Reading ${network} balances isn't supported yet` };
-  if (!address) return { ok: false, why: "No address on this connection" };
+  const example = evm ? "0x followed by 40 letters and numbers" : network === "Bitcoin" ? "bc1… or 1… or 3…" : "G followed by 55 capital letters and numbers";
+  if (!address) return { ok: false, why: `No address yet. Press Edit and paste the wallet's public address (${example}).` };
   const rule = evm ? ADDRESS_RULES.evm! : ADDRESS_RULES[network]!;
-  if (!rule.test(address)) return { ok: false, why: `"${address}" is not a valid ${network} address` };
+  if (evm && /^0x[0-9a-fA-F]{64}$/.test(address))
+    return { ok: false, why: "The address is a transaction hash (0x + 64 characters), not a wallet address (0x + 40 characters). Press Edit and paste the wallet address." };
+  if (!rule.test(address)) return { ok: false, why: `"${address}" is not a valid ${network} address (${example}). Press Edit to fix it.` };
   return { ok: true };
 }
 

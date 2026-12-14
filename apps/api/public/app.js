@@ -292,6 +292,11 @@ async function renderWallets(ct) {
   const onChain = (w) => {
     const rows = bal.rows.filter((r) => r.wallet === w.name);
     const ok = bal.readable[w.id];
+    const evm = bal.evmNetworks.includes(w.network);
+    const why = !w.address && /^0x[0-9a-fA-F]{64}$/.test(w.name.trim())
+      ? "The name is a transaction hash (0x + 64 characters), not a wallet address (0x + 40 characters). Press Edit and paste the wallet's address."
+      : ok.why;
+    if (!ok.ok && evm) return `<div class="warn" style="font-size:12px;margin-top:6px">${esc(why)} Then Check on-chain and Import history appear here.</div>`;
     if (!rows.length || !rows[0].at) return `<div class="tm" style="font-size:12px;margin-top:6px">${ok.ok ? "Balance not read yet." : esc(ok.why)}</div>`;
     return `<div style="margin-top:6px;font-size:12px"><div class="tm">On-chain, read ${esc(dt(rows[0].at))} UTC</div>${rows.map((r) => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(r.asset)}</span><span>${r.api === null ? "—" : qty(r.api)} <span class="chip ${r.status === "MATCHED" ? "grn" : r.status === "DIFFERENCE" ? "yel" : ""}">${r.status === "MATCHED" ? "matches books" : r.status === "DIFFERENCE" ? `books ${qty(r.books)}` : "not on chain"}</span></span></div>`).join("")}</div>`;
   };
@@ -339,7 +344,7 @@ function showWalletForm(w) {
     `<label>Connection Name</label><input name="name" required maxlength="80" value="${esc(w?.name)}" placeholder="e.g. Coinbase, Ledger Nano, Chase checking" />
      <div class="row2"><div><label>Type</label><select name="type">${opt(o.walletTypes, w?.type, WALLET_TYPE_NAMES)}</select></div>
      <div><label>Network</label><select name="network">${opt(o.networks, w?.network || "Ethereum")}</select></div></div>
-     <label>Address</label><input name="address" maxlength="200" value="${esc(w?.address)}" placeholder="Public address or account number (optional)" />
+     <label>Address</label><input name="address" maxlength="200" value="${esc(w?.address)}" placeholder="Public wallet address, e.g. 0x… for Ethereum (needed to read balances and import history)" />
      <label>Color</label><input name="color" type="color" value="${esc(w?.color || "#ff69b4")}" style="height:38px;padding:3px" />`,
     {
       okText: w ? "Save" : "Add Connection",

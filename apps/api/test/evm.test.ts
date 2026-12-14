@@ -105,3 +105,28 @@ describe("EVM transaction history (Blockscout)", () => {
     expect((await app.inject({ url: "/api/transactions" })).json().rows).toHaveLength(0);
   });
 });
+
+describe("Wallet addresses typed into the Name box", () => {
+  it("uses the name as the address, fixes saved wallets at start, and spots a transaction hash", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "cl-addr-"));
+    const dataFile = join(dir, "books.json");
+    const app = buildApp({ dataFile });
+    const w = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: ME, network: "Ethereum" } })).json();
+    expect(w.address).toBe(ME);
+    // An ordinary name is left alone.
+    expect((await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "Ledger", network: "Ethereum" } })).json().address).toBe("");
+    const hash = "0x" + "ab".repeat(32);
+    const h = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "Typo", network: "Ethereum", address: hash } })).json();
+    const bal = (await app.inject({ url: "/api/wallets/balances" })).json();
+    expect(bal.readable[w.id]).toEqual({ ok: true });
+    expect(bal.readable[h.id].why).toContain("transaction hash");
+
+    // A books file from before this fix (address empty, address in the name) is repaired on start.
+    const books = JSON.parse(readFileSync(dataFile, "utf8"));
+    books.wallets[0].address = "";
+    (await import("node:fs")).writeFileSync(dataFile, JSON.stringify(books));
+    const again = buildApp({ dataFile });
+    const ws = (await again.inject({ url: "/api/state" })).json().wallets;
+    expect(ws.find((x: { name: string }) => x.name === ME).address).toBe(ME);
+  });
+});
