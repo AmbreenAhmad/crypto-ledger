@@ -135,7 +135,8 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     const now = new Date().toISOString();
     for (const t of fresh) B().transactions.push({ ...t, wallet: w.name, id: newId(), source: "chain", batch, createdAt: now, updatedAt: now });
     if (fresh.length) store.audit("import", "transaction", `Imported ${fresh.length} transactions for ${w.name} from ${w.network} (Etherscan)`);
-    return done({ imported: fresh.length, alreadyThere: h.transactions.length - fresh.length, read: h.read, truncated: h.truncated, skippedTokens: h.skippedTokens });
+    const days = fresh.map((t) => t.date).sort();
+    return done({ imported: fresh.length, alreadyThere: h.transactions.length - fresh.length, read: h.read, truncated: h.truncated, skippedTokens: h.skippedTokens, from: days[0] ?? null, to: days.at(-1) ?? null });
   });
 
   // ---------------- DeFi Positions ----------------

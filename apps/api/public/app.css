@@ -189,3 +189,5 @@ body.drawer-open .mn { padding-right: min(420px, 92vw); }
 .help-b pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 10px; margin: 6px 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
 .help-b code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; }
 .tb-user { display: inline-flex; align-items: center; gap: 8px; }
+
+.wdates{margin-top:8px;padding:6px 8px;border-radius:8px;background:rgba(255,105,180,.09);font-size:12px}

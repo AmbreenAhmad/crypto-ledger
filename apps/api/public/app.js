@@ -287,8 +287,19 @@ async function renderDashboard(ct) {
 async function renderWallets(ct) {
   const ws = S.state.wallets;
   const counts = {};
+  const span = {};
   const [tx, bal] = await Promise.all([api("GET", "/api/transactions"), api("GET", "/api/wallets/balances")]);
-  for (const r of tx.rows) counts[r.wallet] = (counts[r.wallet] || 0) + 1;
+  for (const r of tx.rows) {
+    counts[r.wallet] = (counts[r.wallet] || 0) + 1;
+    const s = (span[r.wallet] ||= { from: r.date, to: r.date });
+    if (r.date < s.from) s.from = r.date;
+    if (r.date > s.to) s.to = r.date;
+  }
+  const dates = (w) => {
+    const s = span[w.name];
+    if (!s) return `<div class="wdates tm">No transactions yet, so no dates.</div>`;
+    return `<div class="wdates" title="Earliest and latest transaction date in your books for this wallet (UTC)"><span class="tm">Transactions from</span> <b>${esc(fmtDay(s.from))}</b> <span class="tm">to</span> <b>${esc(fmtDay(s.to))}</b></div>`;
+  };
   const onChain = (w) => {
     const rows = bal.rows.filter((r) => r.wallet === w.name);
     const ok = bal.readable[w.id];
@@ -309,6 +320,7 @@ async function renderWallets(ct) {
           <span>Network</span><span>${esc(w.network)}</span>
           <span>Transactions</span><span>${(counts[w.name] || 0).toLocaleString()}</span></div>
         ${onChain(w)}
+        ${dates(w)}
         <div class="acts"><button class="bt bt-g bt-sm" data-tx="${esc(w.name)}">View transactions</button>${bal.readable[w.id].ok ? `<button class="bt bt-g bt-sm" data-chk="${esc(w.id)}">Check on-chain</button>` : ""}${bal.readable[w.id].ok && bal.evmNetworks.includes(w.network) ? `<button class="bt bt-g bt-sm" data-hist="${esc(w.id)}" title="Bring in this wallet's transactions from the blockchain">Import history</button>` : ""}<button class="bt bt-g bt-sm" data-edit="${esc(w.id)}">Edit</button><button class="bt bt-g bt-sm" data-del="${esc(w.id)}">Delete</button></div>
       </div>`).join("")}</div>`
       : `<div class="card empty"><h3>No connections yet</h3><p>Add each wallet, exchange account or bank account you hold crypto or cash in.<br>Importing a transactions CSV also adds the wallets it names.</p>
@@ -1171,6 +1183,7 @@ async function importHistory(w, btn) {
       r.truncated ? "This wallet has more history than one import reads (10,000 of each kind). Run it again later or import the rest as CSV." : "",
     ].filter(Boolean);
     modal(`Imported ${plural(r.imported, "transaction")}`, `<p>Read ${plural(r.read.transactions, "transaction")}, ${plural(r.read.internal, "internal transfer")} and ${plural(r.read.tokenTransfers, "token transfer")} for <b>${esc(w.name)}</b> on ${esc(w.network)} from Etherscan.</p>
+      ${r.from ? `<p>Dates added: <b>${esc(fmtDay(r.from))}</b> to <b>${esc(fmtDay(r.to))}</b>.</p>` : ""}
       ${notes.map((n) => `<p class="tm">${esc(n)}</p>`).join("")}
       <p class="tm">Not read: NFTs. Next: Get prices, then review the new transactions.</p>`, {
       cancelText: "Close", okText: "View transactions",
