@@ -384,6 +384,8 @@ export class BookStore {
   lastSave: string | null = null;
   /** The books before the last restore, while the app runs (the file copy covers restarts). */
   undo: Books | null = null;
+  /** Who is signed in, recorded on each audit entry. */
+  actor = "local user";
 
   constructor(readonly file?: string) {
     this.books = emptyBooks();
@@ -395,7 +397,7 @@ export class BookStore {
 
   audit(action: string, entity: string, details: string) {
     const prev = [...this.books.audit].reverse().find((e) => e.hash)?.hash ?? "";
-    const e: AuditEntry = { at: new Date().toISOString(), action, entity, details, user: "local user" };
+    const e: AuditEntry = { at: new Date().toISOString(), action, entity, details, user: this.actor };
     e.hash = sha256(prev + auditHashBody(e));
     this.books.audit.push(e);
   }

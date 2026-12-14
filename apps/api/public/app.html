@@ -10,9 +10,10 @@
 <div class="app">
   <!-- Left-hand menu: the same groups and pages as Tally -->
   <aside class="sb">
-    <div class="sb-logo"><div class="logo"></div><div><h1>Crypto Ledger</h1><small>Digital Asset Subledger</small></div></div>
+    <a class="sb-logo" href="/" title="Home" style="text-decoration:none;color:inherit"><div class="logo"></div><div><h1>Crypto Ledger</h1><small>Digital Asset Subledger</small></div></a>
     <nav class="sb-nav" id="nav">
       <div class="sb-sec">Overview</div>
+      <a class="sb-item" href="/">Home</a>
       <a class="sb-item" data-view="dashboard" href="#dashboard">Dashboard</a>
       <div class="sb-sec">Manage</div>
       <a class="sb-item" data-view="wallets" href="#wallets">Wallet/Bank Connection</a>
@@ -33,6 +34,8 @@
       <a class="sb-item" data-view="integrations" href="#integrations">Integrations</a>
       <a class="sb-item" data-view="database" href="#database">Database</a>
       <a class="sb-item" data-view="settings" href="#settings">Settings</a>
+      <div class="sb-sec">Support</div>
+      <a class="sb-item" data-view="help" href="#help">Help</a>
     </nav>
     <div class="sb-ft"><a href="/classic">Classic import page</a></div>
   </aside>
@@ -46,6 +49,7 @@
         <span class="saved" id="saved"><span class="dot"></span>Saved</span>
         <span class="tb-meta" id="tb-meta">FIFO · US · USD</span>
         <button class="bt bt-g bt-sm" id="theme-toggle" title="Light or dark">☾</button>
+        <span class="tb-user" id="tb-user" hidden></span>
       </div>
     </header>
     <!-- "Left to close": what still needs attention, on every page -->
