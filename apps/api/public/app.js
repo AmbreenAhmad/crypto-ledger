@@ -141,10 +141,9 @@ const VIEWS = {
   journal: ["Journal Entries", renderJournal],
   reconciliation: ["Reconciliation", renderReconciliation],
   prices: ["Prices", renderPrices],
-  defi: ["DeFi Positions", soon(4, "DeFi Positions", "Positions held in lending, staking and liquidity protocols", [
-    "Assets in DeFi, Borrowed, Net position, Unclaimed rewards", "One block per protocol", "Tie-out by asset", "Imports (with a template)"])],
+  defi: ["DeFi Positions", renderDefi],
   audit: ["Audit Trail", renderAudit],
-  integrations: ["Integrations", soon(4, "Integrations & Exports", "Previews only, nothing is sent anywhere", ["QuickBooks", "NetSuite", "API Spec", "Webhooks"])],
+  integrations: ["Integrations", renderIntegrations],
   database: ["Database", renderDatabase],
   settings: ["Settings", renderSettings],
 };
@@ -210,18 +209,9 @@ async function refresh() {
   await route();
 }
 
-// ---------- Coming-soon pages ----------
-function soon(step, heading, sub, items) {
-  return (ct) => {
-    ct.innerHTML = `<div class="ph"><div><h2>${esc(heading)}</h2><div class="sub">${esc(sub)}</div></div></div>
-      <div class="card soon"><h3>Coming in step ${step}</h3><div class="sub">This page will have:</div>
-      <ul>${items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>`;
-  };
-}
-
 // ---------- Dashboard ----------
 async function renderDashboard(ct) {
-  const d = await api("GET", "/api/dashboard");
+  const [d, df] = await Promise.all([api("GET", "/api/dashboard"), api("GET", "/api/defi")]);
   const t = d.tiles;
   if (!t.transactions && !S.state.wallets.length) {
     ct.innerHTML = `<div class="card empty"><h3>Your books are empty</h3>
@@ -251,7 +241,7 @@ async function renderDashboard(ct) {
   ct.innerHTML = `
     <div class="tiles">
       ${tile("Total Portfolio", usd(t.totalPortfolio), `<span class="${tone(t.unrealized)}">${num(t.unrealized) >= 0 ? "▲" : "▼"} ${usd(t.unrealized)} unrealized</span>${esc(unpriced)}`)}
-      ${tile("DeFi (net)", "—", "Comes with DeFi Positions (step 4)")}
+      ${df.recordedLines ? tile("DeFi (net)", usd(df.tiles.net), `${plural(df.tiles.protocols, "protocol")} · as of ${esc(df.asOf)}${df.unpriced.length ? ` · ${df.unpriced.length} not priced` : ""}`) : tile("DeFi (net)", "—", "No DeFi positions imported")}
       ${tile("Realized P&L · all time", usd(t.realized), `${plural(t.disposals, "disposal")} (${esc(S.state.settings.method)})`, tone(t.realized))}
       ${tile("Transactions", t.transactions.toLocaleString(), plural(t.connections, "connection"))}
       ${tile("Total Fees", usd(t.totalFees), "All time")}
@@ -292,22 +282,43 @@ async function renderDashboard(ct) {
 async function renderWallets(ct) {
   const ws = S.state.wallets;
   const counts = {};
-  const tx = await api("GET", "/api/transactions");
+  const [tx, bal] = await Promise.all([api("GET", "/api/transactions"), api("GET", "/api/wallets/balances")]);
   for (const r of tx.rows) counts[r.wallet] = (counts[r.wallet] || 0) + 1;
+  const onChain = (w) => {
+    const rows = bal.rows.filter((r) => r.wallet === w.name);
+    const ok = bal.readable[w.id];
+    if (!rows.length || !rows[0].at) return `<div class="tm" style="font-size:12px;margin-top:6px">${ok.ok ? "Balance not read yet." : esc(ok.why)}</div>`;
+    return `<div style="margin-top:6px;font-size:12px"><div class="tm">On-chain, read ${esc(dt(rows[0].at))} UTC</div>${rows.map((r) => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(r.asset)}</span><span>${r.api === null ? "—" : qty(r.api)} <span class="chip ${r.status === "MATCHED" ? "grn" : r.status === "DIFFERENCE" ? "yel" : ""}">${r.status === "MATCHED" ? "matches books" : r.status === "DIFFERENCE" ? `books ${qty(r.books)}` : "not on chain"}</span></span></div>`).join("")}</div>`;
+  };
   ct.innerHTML = `<div class="ph"><div><h2>Wallet/Bank Connection Management</h2><div class="sub">${plural(ws.length, "connection")} configured</div></div>
-    <div class="acts"><button class="bt bt-g" id="w-imp">⬆ Import transactions CSV</button><button class="bt" id="w-add">+ Add Connection</button></div></div>
+    <div class="acts"><button class="bt bt-g" id="w-sync" title="Read the current balance of every wallet that has an address, from public network APIs">⟳ Refresh balances</button><button class="bt bt-g" id="w-imp">⬆ Import transactions CSV</button><button class="bt" id="w-add">+ Add Connection</button></div></div>
     ${ws.length ? `<div class="wallets">${ws.map((w, i) => `<div class="wcard" style="--c:${esc(w.color)};animation-delay:${i * 0.04}s">
         <div style="display:flex;justify-content:space-between;align-items:center"><span class="wn">${esc(w.name)}</span><span class="chip pink">${esc(WALLET_TYPE_NAMES[w.type] || w.type)}</span></div>
         <div class="kv"><span>Account ID</span><span class="mono">${esc(w.accountId)}</span>
           <span>Address</span><span class="mono" title="${esc(w.address)}">${w.address ? esc(short(w.address)) : "—"}</span>
           <span>Network</span><span>${esc(w.network)}</span>
           <span>Transactions</span><span>${(counts[w.name] || 0).toLocaleString()}</span></div>
-        <div class="acts"><button class="bt bt-g bt-sm" data-tx="${esc(w.name)}">View transactions</button><button class="bt bt-g bt-sm" data-edit="${esc(w.id)}">Edit</button><button class="bt bt-g bt-sm" data-del="${esc(w.id)}">Delete</button></div>
+        ${onChain(w)}
+        <div class="acts"><button class="bt bt-g bt-sm" data-tx="${esc(w.name)}">View transactions</button>${bal.readable[w.id].ok ? `<button class="bt bt-g bt-sm" data-chk="${esc(w.id)}">Check on-chain</button>` : ""}<button class="bt bt-g bt-sm" data-edit="${esc(w.id)}">Edit</button><button class="bt bt-g bt-sm" data-del="${esc(w.id)}">Delete</button></div>
       </div>`).join("")}</div>`
       : `<div class="card empty"><h3>No connections yet</h3><p>Add each wallet, exchange account or bank account you hold crypto or cash in.<br>Importing a transactions CSV also adds the wallets it names.</p>
         <button class="bt" id="w-add2">+ Add Connection</button></div>`}`;
   $("#w-add").onclick = () => showWalletForm();
   $("#w-imp").onclick = importTransactionsCsv;
+  $("#w-sync").onclick = () => refreshBalances($("#w-sync"));
+  ct.querySelectorAll("[data-chk]").forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    b.textContent = "Reading…";
+    try {
+      const r = await api("POST", `/api/wallets/${b.dataset.chk}/check`);
+      toast(`${r.wallet}: ${r.rows.filter((x) => x.status === "MATCHED").length} of ${r.rows.length} balances match the books`);
+      refresh();
+    } catch (e) {
+      toast(e.message);
+      b.disabled = false;
+      b.textContent = "Check on-chain";
+    }
+  }));
   if ($("#w-add2")) $("#w-add2").onclick = () => showWalletForm();
   ct.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => showWalletForm(ws.find((w) => w.id === b.dataset.edit))));
   ct.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => deleteWallet(ws.find((w) => w.id === b.dataset.del), counts)));
@@ -969,7 +980,7 @@ async function renderJournal(ct) {
 S.rc = { cutoff: "" };
 const STATUS_CHIP = { MATCHED: ["grn", "Matched"], DIFFERENCE: ["yel", "Difference"], LEDGER_SHORTFALL: ["red", "Ledger shortfall"] };
 async function renderReconciliation(ct) {
-  const d = await api("GET", "/api/recon");
+  const [d, bal] = await Promise.all([api("GET", "/api/recon"), api("GET", "/api/wallets/balances")]);
   const run = d.run;
   const st = d.status;
   const stateLine =
@@ -991,7 +1002,13 @@ async function renderReconciliation(ct) {
         ${d.balances.map((b) => `<tr><td><b>${esc(b.asset)}</b></td><td>${esc(b.wallet || "All wallets")}</td><td class="r">${qty(b.quantity)}</td><td class="mono">${esc(b.asOf)}</td><td>${esc(b.source)}</td><td class="tm">${esc(b.evidence)}</td><td class="mono tm">${esc(dt(b.recordedAt))}</td>
           <td><button class="bt bt-g bt-sm" data-rm="${esc(b.id)}" title="Remove">✕</button></td></tr>`).join("")}
       </tbody></table></div>` : `<div class="empty">None recorded yet.</div>`}</div>
-    <div class="card"><h3>By wallet & token: API balances</h3><div class="sub">Reading balances straight from each network comes with wallet syncing in step 4.</div></div>`;
+    <div class="card"><div class="card-h"><div><h3>By wallet & token: API balances</h3><div class="sub">The latest balance read from each network's public API, against the books at the moment it was read. Wallets need an address (Wallet/Bank Connection).</div></div>
+      <button class="bt bt-g bt-sm" id="rc-sync">⟳ Refresh balances</button></div>
+      ${bal.rows.length ? `<div class="tw"><table><thead><tr><th>Wallet</th><th>Asset</th><th class="r">Books</th><th class="r">API</th><th class="r">Diff</th><th>Read</th><th>Source</th><th>Status</th></tr></thead><tbody>
+        ${bal.rows.map((r) => `<tr><td>${esc(r.wallet)}</td><td><b>${esc(r.asset)}</b></td><td class="r">${qty(r.books)}</td><td class="r">${qty(r.api)}</td><td class="r ${num(r.diff) ? "neg" : "tm"}">${qty(r.diff)}</td>
+          <td class="mono tm">${r.at ? esc(dt(r.at)) : "—"}</td><td class="tm">${esc(r.source || "")}</td><td>${r.status === "NOT_READ" ? `<span class="chip">Not read</span>` : `<span class="chip ${STATUS_CHIP[r.status][0]}">${STATUS_CHIP[r.status][1]}</span>`}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty">No balances read yet. ${S.state.wallets.some((w) => bal.readable[w.id]?.ok) ? "Press Refresh balances." : "Add a public address to a Bitcoin, Stellar or EVM wallet first."}</div>`}</div>`;
+  $("#rc-sync").onclick = () => refreshBalances($("#rc-sync"));
   $("#rc-cut").onchange = (e) => (S.rc.cutoff = e.target.value);
   $("#rc-run").onclick = async () => {
     try {
@@ -1036,8 +1053,8 @@ async function renderPrices(ct) {
   const hist = d.rows.filter((r) => r.asset === S.pr.asset).sort((a, b) => a.date.localeCompare(b.date));
   const badge = (t) => (t.status === "ok" ? `<span class="chip grn">recorded</span>` : t.status === "stale" ? `<span class="chip yel">stale · ${t.ageDays} days</span>` : `<span class="chip red">no price</span>`);
   ct.innerHTML = `<div class="ph"><div><h2>Prices</h2><div class="sub">Recorded prices with source and date · ${plural(d.tokens.length, "token")} · ${plural(d.rows.length, "recorded price")} · base currency ${esc(d.base)}</div></div>
-      <div class="acts"><a class="bt bt-g" href="/api/prices/missing.csv">⬇ Missing prices CSV</a><button class="bt bt-g" id="pr-imp">⬆ Import CSV Prices</button><button class="bt" id="pr-add">+ Record Price</button></div></div>
-    <div class="card" style="padding:10px 16px"><span class="tm">Source:</span> prices you record or import (Asset, Date, Price). A transaction uses the price of its own UTC day, or up to ${d.matchDays} day${d.matchDays === 1 ? "" : "s"} before (Settings). Fetching prices automatically comes in step 4.</div>
+      <div class="acts"><button class="bt bt-g" id="pr-get" title="Fetch daily closes from Coinbase Exchange's public API for every day a transaction needs a price, plus yesterday's close for what you hold">⟳ Get prices</button><a class="bt bt-g" href="/api/prices/missing.csv">⬇ Missing prices CSV</a><button class="bt bt-g" id="pr-imp">⬆ Import CSV Prices</button><button class="bt" id="pr-add">+ Record Price</button></div></div>
+    <div class="card" style="padding:10px 16px"><span class="tm">Source:</span> prices you record or import (Asset, Date, Price). A transaction uses the price of its own UTC day, or up to ${d.matchDays} day${d.matchDays === 1 ? "" : "s"} before (Settings). <b>⟳ Get prices</b> fills missing days with Coinbase Exchange daily closes (UTC), only when you press it.</div>
     ${d.tokens.length ? `<div class="tiles">${d.tokens.map((t) => `<div class="tile clk" data-a="${esc(t.asset)}" style="cursor:pointer;${t.asset === S.pr.asset ? "border-color:var(--pink)" : ""}">
         <div style="display:flex;justify-content:space-between"><b>${esc(t.asset)}</b>${badge(t)}</div>
         <div class="st-v" style="font-size:18px">${t.price ? price(t.price) : "—"}</div>
@@ -1051,6 +1068,25 @@ async function renderPrices(ct) {
       </tbody></table></div>` : `<div class="empty"><h3>💰 No recorded prices yet</h3><p>Add prices for specific dates, useful for period-end valuations and audit prices. Record the source for each.</p></div>`}</div>`;
   ct.querySelectorAll("[data-a]").forEach((t) => (t.onclick = () => ((S.pr.asset = t.dataset.a), renderPrices(ct))));
   $("#pr-imp").onclick = importPricesCsv;
+  $("#pr-get").onclick = async () => {
+    const b = $("#pr-get");
+    b.disabled = true;
+    b.textContent = "Fetching…";
+    try {
+      const r = await api("POST", "/api/prices/fetch");
+      await refresh(); // first: refreshing the page closes any open window
+      const missing = r.results.flatMap((x) => x.missing.map((m) => `${x.asset} ${m.day}: ${m.why}`));
+      if (!r.asked) toast("Nothing to fetch: every needed day already has a price");
+      else if (missing.length)
+        modal(`Recorded ${plural(r.recorded, "price")}`, `<p>${missing.length} of ${r.asked} days could not be fetched. Record those by hand or import a CSV.</p>
+          <div class="err-box">${missing.slice(0, 40).map(esc).join("\n")}${missing.length > 40 ? `\n…and ${missing.length - 40} more` : ""}</div>`, { cancelText: "Close" });
+      else toast(`Recorded ${plural(r.recorded, "price")} from Coinbase Exchange`);
+    } catch (e) {
+      toast(e.message);
+      b.disabled = false;
+      b.textContent = "⟳ Get prices";
+    }
+  };
   const form = (r) => modal(r ? "Edit Price" : "Record Price", `<div class="row2"><div><label>Asset</label><input name="asset" required value="${esc(r?.asset || S.pr.asset || "")}" ${r ? "readonly" : ""} /></div>
       <div><label>Date</label><input name="date" type="date" required value="${esc(r?.date || new Date().toISOString().slice(0, 10))}" ${r ? "readonly" : ""} /></div></div>
       <label>Price in ${esc(d.base)} (one unit)</label><input name="price" required inputmode="decimal" value="${esc(r?.price)}" />
@@ -1069,6 +1105,96 @@ async function renderPrices(ct) {
     const [a, dd] = b.dataset.rm.split("|");
     modal("Remove price?", `<p>Remove the ${esc(a)} price on ${esc(dd)}?</p>`, { okText: "Remove", danger: true, onOk: async () => (await api("DELETE", `/api/prices?${qs({ asset: a, date: dd })}`), refresh()) });
   }));
+}
+
+// ---------- Live balances (shared by Wallets and Reconciliation) ----------
+async function refreshBalances(btn) {
+  btn.disabled = true;
+  btn.textContent = "Reading…";
+  try {
+    const r = await api("POST", "/api/wallets/refresh");
+    await refresh();
+    const read = r.results.filter((x) => x.ok).length;
+    const failed = r.results.filter((x) => x.error);
+    if (failed.length)
+      modal(`Read ${plural(read, "wallet")}`, `<p>These could not be read. Check the address, or try again later (public APIs sometimes limit requests).</p>
+        <div class="err-box">${failed.map((x) => `${esc(x.wallet)}: ${esc(x.error)}`).join("\n")}</div>`, { cancelText: "Close" });
+    else toast(read ? `Read ${plural(read, "wallet")} from the networks` : "No wallet has an address that can be read");
+  } catch (e) {
+    toast(e.message);
+    btn.disabled = false;
+    btn.textContent = "⟳ Refresh balances";
+  }
+}
+
+// ---------- DeFi Positions ----------
+S.df = { asOf: "" };
+const KIND_NAMES = { supplied: "Supplied", collateral: "Collateral", borrowed: "Borrowed", lp: "Liquidity", staked: "Staked", reward: "Unclaimed reward" };
+async function renderDefi(ct) {
+  const d = await api("GET", `/api/defi?${qs({ asOf: S.df.asOf })}`);
+  const t = d.tiles;
+  const tile = (l, v, s, cls = "") => `<div class="tile"><div class="st-l">${l}</div><div class="st-v ${cls}">${v}</div><div class="st-s">${s}</div></div>`;
+  ct.innerHTML = `<div class="ph"><div><h2>DeFi Positions</h2><div class="sub">Positions held in lending, staking and liquidity protocols, from snapshots you import (the protocol's own app or explorer is the source). Values use the latest recorded price on or before the date.</div></div>
+      <div class="acts" style="align-items:center"><label style="margin:0">As of</label><input type="date" id="df-asof" value="${esc(S.df.asOf || d.asOf || "")}" style="width:auto" />
+      <a class="bt bt-g" href="/api/defi/template.csv">⬇ Template</a><button class="bt" id="df-imp">⬆ Import positions</button></div></div>
+    ${d.recordedLines ? `<div class="tiles">
+      ${tile("Assets in DeFi", usd(t.assets), "Supplied, collateral, liquidity, staked")}
+      ${tile("Borrowed", usd(t.borrowed), "Owed to protocols", num(t.borrowed) ? "neg" : "")}
+      ${tile("Net position", usd(t.net), `as of ${esc(d.asOf || "—")}`, tone(t.net))}
+      ${tile("Unclaimed rewards", usd(t.rewards), "Not income until claimed")}
+      ${tile("Protocols", String(t.protocols), plural(d.recordedLines, "line") + " recorded")}
+    </div>
+    ${d.unpriced.length ? `<div class="card" style="padding:10px 16px"><span class="warn">⚠ No price recorded for ${d.unpriced.map(esc).join(", ")} on or before ${esc(d.asOf)}.</span> <a href="#prices">Record or fetch prices</a> to value them.</div>` : ""}
+    ${d.protocols.map((p) => `<div class="card"><div class="card-h"><div><h3>${esc(p.protocol)}</h3><div class="sub">${plural(p.lines.length, "position")} · snapshot ${esc(p.lines[0]?.asOf || "")}</div></div><div class="st-v ${tone(p.net)}" style="font-size:18px">${usd(p.net)}</div></div>
+      <div class="tw"><table><thead><tr><th>Wallet</th><th>Market</th><th>Kind</th><th>Asset</th><th class="r">Quantity</th><th class="r">Price</th><th class="r">Value</th><th>Source</th></tr></thead><tbody>
+      ${p.lines.map((l) => `<tr><td>${esc(l.wallet || "—")}</td><td>${esc(l.market)}</td><td><span class="chip ${l.kind === "borrowed" ? "red" : l.kind === "reward" ? "yel" : "grn"}">${esc(KIND_NAMES[l.kind] || l.kind)}</span></td><td><b>${esc(l.asset)}</b></td>
+        <td class="r">${qty(l.quantity)}</td><td class="r">${l.price ? price(l.price) : `<span class="warn">not priced</span>`}</td><td class="r ${l.kind === "borrowed" ? "neg" : ""}">${l.value === null ? "—" : usd(l.kind === "borrowed" ? -num(l.value) : l.value)}</td>
+        <td class="tm">${esc(l.source)}${l.evidence ? `<div style="font-size:11px">${esc(l.evidence)}</div>` : ""}</td></tr>`).join("")}
+      </tbody></table></div></div>`).join("")}
+    <div class="card"><h3>Tie-out by asset</h3><div class="sub">What you hold (wallet balance read from the network + net in DeFi) against the books at ${esc(d.asOf || "the date")}. Wallet balances come from Refresh balances on Wallet/Bank Connection.</div>
+      ${d.tie.length ? `<div class="tw"><table><thead><tr><th>Asset</th><th class="r">Wallet (API)</th><th class="r">In DeFi (net)</th><th class="r">Total</th><th class="r">Books</th><th class="r">Difference</th></tr></thead><tbody>
+        ${d.tie.map((r) => `<tr><td><b>${esc(r.asset)}</b></td><td class="r">${r.wallet === null ? `<span class="tm">not read</span>` : qty(r.wallet)}</td><td class="r">${qty(r.inDefi)}</td><td class="r">${qty(r.total)}</td><td class="r">${qty(r.books)}</td>
+          <td class="r ${r.difference === null ? "tm" : num(r.difference) ? "neg" : "pos"}">${r.difference === null ? "—" : num(r.difference) ? qty(r.difference) : "✓ 0"}</td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty">No positions on or before this date.</div>`}</div>`
+    : `<div class="card empty"><h3>No DeFi positions yet</h3><p>Download the template, fill in one row per position (Wallet, Protocol, Market, Kind, Asset, Quantity, As Of, Source, Evidence), and import it.<br>Kinds: supplied, collateral, borrowed, lp, staked, reward, or none for "checked, nothing held".</p>
+      <a class="bt bt-g" href="/api/defi/template.csv">⬇ Template</a> <button class="bt" id="df-imp2">⬆ Import positions</button></div>`}
+    <div class="card"><h3>Imports</h3><div class="sub">Each import is kept as one batch. Removing a batch removes all its lines and is written to the audit trail.</div>
+      ${d.imports.length ? `<div class="tw"><table><thead><tr><th>Imported</th><th>File</th><th class="r">Lines</th><th>Snapshot dates</th><th></th></tr></thead><tbody>
+        ${d.imports.map((i) => `<tr><td class="mono tm">${esc(dt(i.at))}</td><td>${esc(i.file)}</td><td class="r">${i.lines}</td><td class="mono">${i.dates.map(esc).join(", ")}</td><td><button class="bt bt-g bt-sm" data-rmb="${esc(i.batch)}">Remove</button></td></tr>`).join("")}
+      </tbody></table></div>` : `<div class="empty">Nothing imported yet.</div>`}</div>`;
+  $("#df-asof").onchange = (e) => ((S.df.asOf = e.target.value), renderDefi(ct));
+  const imp = async () => {
+    const f = await pickFile();
+    if (!f) return;
+    const r = await api("POST", `/api/defi/import?${qs({ file: f.name })}`, await f.text(), "text/csv");
+    if (r.issues.length)
+      return modal("Nothing was imported", `<p>Fix these rows in <b>${esc(f.name)}</b> and import the file again. A file with any problem imports nothing.</p>
+        <div class="err-box">${r.issues.slice(0, 50).map((i) => `Row ${i.row}: ${esc(i.message)}`).join("\n")}</div>`, { cancelText: "Close" });
+    toast(`Imported ${plural(r.imported, "position line")} from ${f.name}`);
+    refresh();
+  };
+  $("#df-imp").onclick = imp;
+  if ($("#df-imp2")) $("#df-imp2").onclick = imp;
+  ct.querySelectorAll("[data-rmb]").forEach((b) => (b.onclick = () => modal("Remove this import?", "<p>All lines from this file are removed. The removal is written to the audit trail.</p>", { okText: "Remove", danger: true, onOk: async () => (await api("DELETE", `/api/defi/imports/${b.dataset.rmb}`), refresh()) })));
+}
+
+// ---------- Integrations ----------
+S.ig = { tab: "quickbooks" };
+async function renderIntegrations(ct) {
+  const d = await api("GET", "/api/integrations");
+  const tabs = [["quickbooks", "QuickBooks"], ["netsuite", "NetSuite"], ["api", "API Spec"], ["webhooks", "Webhooks"]];
+  const json = (v) => `<pre class="mono" style="white-space:pre-wrap;max-height:520px;overflow:auto;background:var(--bg);padding:12px;border-radius:8px;border:1px solid var(--border)">${esc(JSON.stringify(v, null, 2))}</pre>`;
+  const body =
+    S.ig.tab === "quickbooks" ? `<h3>QuickBooks Online: Journal Entry</h3><div class="sub">How the first ${d.quickbooks.length} of ${plural(d.entries, "journal entry").replace("entrys", "entries")} would be shaped for QuickBooks' JournalEntry object. Account names would be mapped to your QuickBooks accounts.</div>${d.quickbooks.length ? json(d.quickbooks) : `<div class="empty">No journal entries yet.</div>`}`
+    : S.ig.tab === "netsuite" ? `<h3>NetSuite: Journal Entry</h3><div class="sub">The same entries shaped as NetSuite journalentry records (debit/credit per line, externalId for de-duplication).</div>${d.netsuite.length ? json(d.netsuite) : `<div class="empty">No journal entries yet.</div>`}`
+    : S.ig.tab === "api" ? `<h3>API Spec</h3><div class="sub">This app's own JSON API, served at the same address as the app (http://localhost:3000). Every write is recorded in the audit trail.</div>
+      <div class="tw"><table><thead><tr><th>Method</th><th>Path</th><th>What it does</th></tr></thead><tbody>${d.api.map((r) => `<tr><td class="mono">${esc(r.method)}</td><td class="mono">${esc(r.path)}</td><td>${esc(r.what)}</td></tr>`).join("")}</tbody></table></div>`
+    : `<h3>Webhooks</h3><div class="sub">Proposed events. Nothing is sent: there is no outgoing connection in this app.</div>
+      <div class="tw"><table><thead><tr><th>Event</th><th>When</th></tr></thead><tbody>${d.webhooks.map((w) => `<tr><td class="mono">${esc(w.event)}</td><td>${esc(w.when)}</td></tr>`).join("")}</tbody></table></div>`;
+  ct.innerHTML = `<div class="ph"><div><h2>Integrations & Exports</h2><div class="sub">Previews only: nothing is sent to QuickBooks, NetSuite or anywhere else. To move data today, use the CSV downloads on Reports, Tax Engine and Journal Entries.</div></div></div>
+    <div class="tabs">${tabs.map(([k, n]) => `<button class="tab ${S.ig.tab === k ? "act" : ""}" data-ig="${k}">${n}</button>`).join("")}</div>
+    <div class="card">${body}</div>`;
+  ct.querySelectorAll("[data-ig]").forEach((b) => (b.onclick = () => ((S.ig.tab = b.dataset.ig), renderIntegrations(ct))));
 }
 
 // ---------- Audit Trail ----------

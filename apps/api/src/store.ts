@@ -128,6 +128,35 @@ export interface DbLogEntry {
   action: string;
   details: string;
 }
+export const DEFI_KINDS = ["supplied", "collateral", "borrowed", "lp", "staked", "reward", "none"] as const;
+export interface DefiLine {
+  id: string;
+  wallet: string;
+  protocol: string;
+  market: string;
+  kind: (typeof DEFI_KINDS)[number];
+  asset: string;
+  quantity: string;
+  asOf: string; // YYYY-MM-DD
+  source: string;
+  evidence: string;
+  batch: string;
+}
+export interface DefiImport {
+  batch: string;
+  at: string;
+  file: string;
+  lines: number;
+  dates: string[];
+}
+/** A balance read from a network's public API for one wallet and token. */
+export interface WalletBalance {
+  wallet: string;
+  asset: string;
+  quantity: string;
+  at: string;
+  source: string;
+}
 export interface Settings {
   method: "FIFO" | "LIFO" | "HIFO";
   pooling: "wallet" | "universal";
@@ -155,6 +184,9 @@ export interface Books {
   recon: ReconRun | null;
   snapshots: Snapshot[];
   dbLog: DbLogEntry[];
+  defi: DefiLine[];
+  defiImports: DefiImport[];
+  walletBalances: WalletBalance[];
 }
 
 /** Default chart of accounts. Codes match the engine's posting accounts (packages/core/src/accounts.ts). */
@@ -233,6 +265,13 @@ export const BooksSchema = z.object({
   recon: z.any().nullable(),
   snapshots: z.array(z.object({ id: z.string(), at: iso, label: z.string().max(120), hash: z.string(), counts: z.record(z.string(), z.number()) })),
   dbLog: z.array(z.object({ at: iso, action: z.string(), details: z.string() })),
+  defi: z.array(z.object({
+    id: z.string().min(1), wallet: z.string().max(80), protocol: z.string().min(1).max(80), market: z.string().max(120), kind: z.enum(DEFI_KINDS),
+    asset: z.string().max(20), quantity: z.string().regex(/^\d+(\.\d+)?$/), asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), source: z.string().max(200),
+    evidence: z.string().max(500), batch: z.string(),
+  })),
+  defiImports: z.array(z.object({ batch: z.string(), at: iso, file: z.string().max(200), lines: z.number(), dates: z.array(z.string()) })),
+  walletBalances: z.array(z.object({ wallet: z.string(), asset: z.string().max(40), quantity: z.string().regex(/^\d+(\.\d+)?$/), at: iso, source: z.string().max(200) })),
 });
 
 /** Fills in fields added in later versions, then validates. Throws with the first problem found. */
@@ -281,6 +320,9 @@ export function emptyBooks(): Books {
     recon: null,
     snapshots: [],
     dbLog: [],
+    defi: [],
+    defiImports: [],
+    walletBalances: [],
   };
 }
 

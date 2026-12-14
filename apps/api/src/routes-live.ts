@@ -1,0 +1,281 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { Decimal, ZERO, holdings, sum, toCsv } from "@cryptoledger/core";
+import { parseCsvRecords } from "@cryptoledger/importers";
+import { compute, latestPrices, transactionRows } from "./books.js";
+import { coinbaseCloses, readWallet, readable, type Fetch } from "./live.js";
+import { bookQuantityAt } from "./recon.js";
+import { DEFI_KINDS, newId, type BookStore, type Books, type DefiLine, type Wallet } from "./store.js";
+
+class HttpError extends Error {
+  constructor(
+    readonly statusCode: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+const DAY = 86_400_000;
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+
+/** Live prices and balances (public APIs, on request only), DeFi Positions and Integrations. */
+export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fetch) {
+  const B = () => store.books;
+  const done = <T>(v: T) => {
+    store.save();
+    return v;
+  };
+
+  // ---------------- Get prices (Coinbase Exchange daily closes) ----------------
+  app.post("/api/prices/fetch", async () => {
+    const b = B();
+    const today = ymd(new Date());
+    const yesterday = ymd(new Date(Date.now() - DAY));
+    const have = new Set(b.prices.map((p) => `${p.asset}|${p.date}`));
+    const want = new Map<string, Set<string>>();
+    const add = (asset: string, day: string) => {
+      if (asset === b.settings.baseCurrency || day >= today || have.has(`${asset}|${day}`)) return;
+      want.set(asset, (want.get(asset) ?? new Set()).add(day));
+    };
+    // Every transaction that needs a price, on its own UTC day.
+    for (const r of transactionRows(b)) if (r.status.priceNeeded && r.asset) add(r.asset, r.date.slice(0, 10));
+    // Yesterday's close for everything held, for current valuations.
+    for (const h of holdings(compute(b).result)) if (h.amount.gt(0)) add(h.asset, yesterday);
+
+    const results: { asset: string; recorded: number; missing: { day: string; why: string }[] }[] = [];
+    for (const [asset, days] of want) {
+      const { closes, missing } = await coinbaseCloses(f, asset, [...days]);
+      for (const [day, price] of closes) b.prices.push({ asset, date: day, price, source: "Coinbase Exchange (daily close, UTC)" });
+      results.push({ asset, recorded: closes.size, missing });
+    }
+    const recorded = results.reduce((n, r) => n + r.recorded, 0);
+    if (recorded) store.audit("import", "price", `Fetched ${recorded} daily closes from Coinbase Exchange`);
+    return done({ asked: [...want.values()].reduce((n, s) => n + s.size, 0), recorded, results });
+  });
+
+  // ---------------- Wallet balances (on-chain, read-only) ----------------
+  const checkWallet = async (w: Wallet) => {
+    const { balances, source } = await readWallet(f, w.network, w.address);
+    const at = new Date().toISOString();
+    B().walletBalances = B().walletBalances.filter((x) => x.wallet !== w.name);
+    for (const x of balances) B().walletBalances.push({ wallet: w.name, asset: x.asset, quantity: x.quantity, at, source });
+    store.audit("read", "wallet balance", `Read ${w.name} on ${w.network}: ${balances.map((x) => `${x.quantity} ${x.asset}`).join(", ") || "no balances"}`);
+    return walletRows(B(), w.name);
+  };
+  app.post<{ Params: { id: string } }>("/api/wallets/:id/check", async (req) => {
+    const w = B().wallets.find((x) => x.id === req.params.id);
+    if (!w) throw new HttpError(404, "Connection not found");
+    const ok = readable(w.network, w.address);
+    if (!ok.ok) throw new HttpError(400, ok.why);
+    return done({ wallet: w.name, rows: await checkWallet(w) });
+  });
+  app.post("/api/wallets/refresh", async () => {
+    const out: { wallet: string; ok: boolean; error?: string; skipped?: string }[] = [];
+    for (const w of B().wallets) {
+      const ok = readable(w.network, w.address);
+      if (!ok.ok) {
+        out.push({ wallet: w.name, ok: false, skipped: ok.why });
+        continue;
+      }
+      try {
+        await checkWallet(w);
+        out.push({ wallet: w.name, ok: true });
+      } catch (e) {
+        out.push({ wallet: w.name, ok: false, error: (e as Error).message });
+      }
+    }
+    return done({ results: out });
+  });
+  app.get("/api/wallets/balances", async () => ({
+    readable: Object.fromEntries(B().wallets.map((w) => [w.id, readable(w.network, w.address)])),
+    rows: B().wallets.flatMap((w) => walletRows(B(), w.name)),
+    tolerance: B().settings.reconTolerance,
+  }));
+
+  // ---------------- DeFi Positions ----------------
+  const DefiRow = z.object({
+    wallet: z.string().trim().max(80).default(""),
+    protocol: z.string().trim().min(1, "Protocol is required").max(80),
+    market: z.string().trim().max(120).default(""),
+    kind: z.enum(DEFI_KINDS, { message: `Kind must be one of ${DEFI_KINDS.join(", ")}` }),
+    asset: z.string().trim().max(20).transform((x) => x.toUpperCase()),
+    quantity: z.string().trim().regex(/^\d+(\.\d+)?$/, "Quantity must be a positive number"),
+    asof: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "As Of must be YYYY-MM-DD"),
+    source: z.string().trim().max(200).default(""),
+    evidence: z.string().trim().max(500).default(""),
+  });
+  app.get("/api/defi/template.csv", async (_req, reply) =>
+    reply.type("text/csv").header("content-disposition", 'attachment; filename="defi-positions-template.csv"').send(
+      toCsv(["Wallet", "Protocol", "Market", "Kind", "Asset", "Quantity", "As Of", "Source", "Evidence"], [
+        ["Ledger", "Aave V3", "Ethereum main market", "supplied", "ETH", "2.5", "2024-12-31", "app.aave.com", "screenshot 2024-12-31"],
+        ["Ledger", "Aave V3", "Ethereum main market", "borrowed", "USDC", "1500", "2024-12-31", "app.aave.com", ""],
+        ["Ledger", "Lido", "stETH", "none", "", "0", "2024-12-31", "checked", "nothing held"],
+      ]),
+    ),
+  );
+  app.post("/api/defi/import", async (req, reply) => {
+    const { file } = z.object({ file: z.string().max(200).default("upload.csv") }).parse(req.query);
+    if (typeof req.body !== "string") return reply.status(415).send({ error: "Send the CSV as text/csv" });
+    const issues: { row: number; message: string }[] = [];
+    const lines: Omit<DefiLine, "id" | "batch">[] = [];
+    parseCsvRecords(req.body).forEach((r, i) => {
+      const res = DefiRow.safeParse(r);
+      if (!res.success) return void issues.push({ row: i + 2, message: res.error.issues.map((x) => x.message).join("; ") });
+      const v = res.data;
+      if (v.kind !== "none" && (!v.asset || new Decimal(v.quantity).isZero())) return void issues.push({ row: i + 2, message: "Asset and a quantity above 0 are required (use kind 'none' for checked, nothing held)" });
+      if (v.wallet && !B().wallets.some((w) => w.name === v.wallet)) return void issues.push({ row: i + 2, message: `Unknown wallet "${v.wallet}"` });
+      lines.push({ wallet: v.wallet, protocol: v.protocol, market: v.market, kind: v.kind, asset: v.asset, quantity: v.quantity, asOf: v.asof, source: v.source, evidence: v.evidence });
+    });
+    if (!lines.length && !issues.length) issues.push({ row: 1, message: "The file has no rows" });
+    // All or nothing.
+    if (issues.length) return { imported: 0, issues };
+    const batch = newId();
+    for (const l of lines) B().defi.push({ ...l, id: newId(), batch });
+    const dates = [...new Set(lines.map((l) => l.asOf))].sort();
+    B().defiImports.push({ batch, at: new Date().toISOString(), file, lines: lines.length, dates });
+    store.audit("import", "defi", `Imported ${lines.length} DeFi position lines from ${file}`);
+    return done({ imported: lines.length, issues: [] });
+  });
+  app.delete<{ Params: { batch: string } }>("/api/defi/imports/:batch", async (req) => {
+    const imp = B().defiImports.find((x) => x.batch === req.params.batch);
+    if (!imp) throw new HttpError(404, "Import not found");
+    B().defi = B().defi.filter((l) => l.batch !== imp.batch);
+    B().defiImports = B().defiImports.filter((x) => x.batch !== imp.batch);
+    store.audit("delete", "defi", `Removed DeFi import ${imp.file} (${imp.lines} lines)`);
+    return done({ deleted: true });
+  });
+  app.get("/api/defi", async (req) => {
+    const { asOf } = z.object({ asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query);
+    return defiView(B(), asOf);
+  });
+
+  // ---------------- Integrations (previews only) ----------------
+  app.get("/api/integrations", async () => integrationsPreview(B()));
+}
+
+/** Per wallet and token: the latest balance read from the network against the books at that moment. */
+function walletRows(b: Books, wallet: string) {
+  const tol = new Decimal(b.settings.reconTolerance);
+  const read = b.walletBalances.filter((x) => x.wallet === wallet);
+  const at = read[0]?.at;
+  const bookAssets = new Set(b.transactions.filter((t) => t.wallet === wallet).flatMap((t) => [t.sent?.asset, t.received?.asset, t.fee?.asset]).filter(Boolean) as string[]);
+  bookAssets.delete(b.settings.baseCurrency);
+  const assets = [...new Set([...read.map((x) => x.asset), ...(at ? bookAssets : [])])].sort();
+  return assets.map((asset) => {
+    const r = read.find((x) => x.asset === asset);
+    const books = bookQuantityAt(b, asset, wallet, at ?? new Date().toISOString());
+    if (!r) return { wallet, asset, books: books.toString(), api: null, diff: null, at: at ?? null, source: null, status: "NOT_READ" as const };
+    const diff = books.minus(r.quantity);
+    return { wallet, asset, books: books.toString(), api: r.quantity, diff: diff.toString(), at: r.at, source: r.source, status: diff.abs().lte(tol) ? ("MATCHED" as const) : ("DIFFERENCE" as const) };
+  });
+}
+
+const ASSET_KINDS = new Set(["supplied", "collateral", "lp", "staked"]);
+function defiView(b: Books, asOfDay?: string) {
+  const asOf = asOfDay ?? b.defi.reduce((m, l) => (l.asOf > m ? l.asOf : m), "");
+  // The latest snapshot per wallet + protocol at or before the date.
+  const latest = new Map<string, string>();
+  for (const l of b.defi) {
+    if (asOf && l.asOf > asOf) continue;
+    const k = `${l.wallet}\u0000${l.protocol}`;
+    if (!latest.has(k) || l.asOf > latest.get(k)!) latest.set(k, l.asOf);
+  }
+  const lines = b.defi.filter((l) => latest.get(`${l.wallet}\u0000${l.protocol}`) === l.asOf && l.kind !== "none");
+  const prices = asOf ? latestPrices(b, new Date(`${asOf}T23:59:59Z`)) : new Map();
+  const priceOf = (a: string) => (a === b.settings.baseCurrency ? { price: new Decimal(1), date: asOf } : prices.get(a));
+  const valued = lines.map((l) => {
+    const p = priceOf(l.asset);
+    const v = p ? p.price.mul(l.quantity) : null;
+    return { ...l, price: p?.price.toString() ?? null, priceDate: p?.date ?? null, value: v?.toString() ?? null };
+  });
+  const total = (pred: (k: string) => boolean) => sum(valued.filter((l) => pred(l.kind) && l.value).map((l) => new Decimal(l.value!)));
+  const assets = total((k) => ASSET_KINDS.has(k));
+  const borrowed = total((k) => k === "borrowed");
+  const protocols = [...new Set(valued.map((l) => l.protocol))].sort().map((p) => {
+    const ls = valued.filter((l) => l.protocol === p);
+    const net = sum(ls.filter((l) => l.value && l.kind !== "reward").map((l) => new Decimal(l.value!).mul(l.kind === "borrowed" ? -1 : 1)));
+    return { protocol: p, net: net.toString(), lines: ls };
+  });
+
+  // Tie-out per asset: wallet balance read from the network + net in DeFi, against the books.
+  const tie = [...new Set(valued.filter((l) => l.kind !== "reward").map((l) => l.asset))].sort().map((asset) => {
+    const inDefi = sum(valued.filter((l) => l.asset === asset && ASSET_KINDS.has(l.kind)).map((l) => new Decimal(l.quantity)))
+      .minus(sum(valued.filter((l) => l.asset === asset && l.kind === "borrowed").map((l) => new Decimal(l.quantity))));
+    const read = b.walletBalances.filter((x) => x.asset === asset);
+    const wallet = read.length ? sum(read.map((x) => new Decimal(x.quantity))) : null;
+    const books = asOf ? bookQuantityAt(b, asset, "", `${asOf}T23:59:59.999Z`) : ZERO;
+    const totalHold = wallet ? wallet.plus(inDefi) : null;
+    return { asset, wallet: wallet?.toString() ?? null, inDefi: inDefi.toString(), total: totalHold?.toString() ?? null, books: books.toString(), difference: totalHold ? totalHold.minus(books).toString() : null };
+  });
+
+  return {
+    asOf: asOf || null,
+    recordedLines: b.defi.length,
+    tiles: {
+      assets: assets.toString(),
+      borrowed: borrowed.toString(),
+      net: assets.minus(borrowed).toString(),
+      rewards: total((k) => k === "reward").toString(),
+      protocols: protocols.length,
+    },
+    unpriced: [...new Set(valued.filter((l) => !l.value).map((l) => l.asset))],
+    protocols,
+    tie,
+    imports: [...b.defiImports].reverse(),
+  };
+}
+
+function integrationsPreview(b: Books) {
+  const c = compute(b);
+  const first = c.result.journal.slice(0, 5);
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const acct = (a: string) => a.split(":")[0]!;
+  const quickbooks = first.map((e) => ({
+    TxnDate: day(e.date),
+    DocNumber: e.id.slice(3, 24),
+    PrivateNote: e.description,
+    Line: e.lines.filter((l) => !l.debit.isZero() || !l.credit.isZero()).map((l) => ({
+      Description: l.memo ?? e.description,
+      Amount: Number((l.debit.isZero() ? l.credit : l.debit).toFixed(2)),
+      DetailType: "JournalEntryLineDetail",
+      JournalEntryLineDetail: { PostingType: l.debit.isZero() ? "Credit" : "Debit", AccountRef: { name: acct(l.account) } },
+    })),
+  }));
+  const netsuite = first.map((e) => ({
+    recordType: "journalentry",
+    trandate: day(e.date),
+    memo: e.description,
+    externalId: e.id,
+    line: e.lines.filter((l) => !l.debit.isZero() || !l.credit.isZero()).map((l) => ({
+      account: acct(l.account),
+      debit: l.debit.isZero() ? undefined : Number(l.debit.toFixed(2)),
+      credit: l.credit.isZero() ? undefined : Number(l.credit.toFixed(2)),
+      memo: [l.memo, l.asset && l.quantity ? `${l.quantity} ${l.asset}` : null].filter(Boolean).join(" · ") || undefined,
+    })),
+  }));
+  const api = [
+    ["GET", "/api/state", "Settings, wallets, contacts, accounts and the Left to close counts"],
+    ["GET", "/api/dashboard", "Dashboard tiles, holdings, distribution, tax summary"],
+    ["GET/POST/PUT/DELETE", "/api/wallets", "Wallet and bank connections"],
+    ["GET/POST/PUT", "/api/transactions", "Transactions (with type, running balance, price, value)"],
+    ["POST", "/api/transactions/import", "Import the transaction CSV template (text/csv)"],
+    ["POST", "/api/transactions/bulk", "Categorize, set contact or label, delete selected"],
+    ["GET/POST/PUT/DELETE", "/api/contacts, /api/accounts", "Contacts and chart of accounts"],
+    ["GET", "/api/reports/{balance|balance-sheet|pnl|trial|journal|categories}", "Reports; add format=csv to download"],
+    ["GET", "/api/tax", "Tax engine (method, year; csv=disposals|lots)"],
+    ["GET", "/api/journal", "Journal entries"],
+    ["GET/POST", "/api/recon, /api/recon/balances, /api/recon/run", "Reconciliation"],
+    ["GET/POST/DELETE", "/api/prices, /api/prices/fetch", "Prices; fetch daily closes"],
+    ["POST", "/api/wallets/{id}/check, /api/wallets/refresh", "Read balances from the networks"],
+    ["GET/POST/DELETE", "/api/defi, /api/defi/import", "DeFi positions"],
+    ["GET/POST", "/api/audit, /api/snapshots", "Audit trail and snapshots"],
+    ["GET/POST", "/api/backup, /api/restore, /api/clear", "Backup, restore, clear"],
+  ].map(([method, path, what]) => ({ method, path, what }));
+  const webhooks = [
+    { event: "transaction.created", when: "A transaction is added or imported" },
+    { event: "transaction.categorized", when: "A category is set or changed" },
+    { event: "reconciliation.completed", when: "A reconciliation run finishes" },
+    { event: "period.closed", when: "A snapshot marks a month-end close" },
+  ];
+  return { entries: c.result.journal.length, quickbooks, netsuite, api, webhooks };
+}
