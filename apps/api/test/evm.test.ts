@@ -8,101 +8,103 @@ import type { Fetch } from "../src/live.js";
 const ME = "0x1111111111111111111111111111111111111111";
 const OTHER = "0x2222222222222222222222222222222222222222";
 const ROUTER = "0x3333333333333333333333333333333333333333";
-const KEY = "proapi_testkey123";
-const a = (hash: string) => ({ hash });
+const KEY = "ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678";
+const ts = (iso: string) => String(Date.parse(iso) / 1000);
 
-/** Blockscout, faked: two pages of transactions, one page of token transfers. */
-function fakeBlockscout() {
+/** Etherscan API V2, faked: coin transactions (two pages), internal transfers, token transfers. */
+function fakeEtherscan(opts: { pageSize?: number; chainRefused?: number } = {}) {
   const urls: string[] = [];
   const f = (async (input: string | URL) => {
     const url = new URL(String(input));
     urls.push(url.toString());
-    if (url.searchParams.get("apikey") !== KEY) return new Response("{}", { status: 401 });
     const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
-    if (url.pathname === `/1/api/v2/addresses/${ME}/transactions`) {
-      if (!url.searchParams.get("block_number"))
-        return json({
-          items: [
-            // Received 1.5 ETH.
-            { hash: "0xaa", timestamp: "2024-02-01T10:00:00Z", from: a(OTHER), to: a(ME), value: "1500000000000000000", fee: { value: "21000000000000" }, status: "ok", method: null },
-            // Swap: sent 0.5 ETH to a router, got USDC back (token transfer below), paid a fee.
-            { hash: "0xbb", timestamp: "2024-03-01T10:00:00Z", from: a(ME), to: a(ROUTER), value: "500000000000000000", fee: { value: "1000000000000000" }, status: "ok", method: "swapExactETHForTokens" },
-          ],
-          next_page_params: { block_number: 100, index: 0 },
-        });
-      return json({
-        items: [
-          // A failed transaction: only the fee was spent.
-          { hash: "0xcc", timestamp: "2024-04-01T10:00:00Z", from: a(ME), to: a(ROUTER), value: "100000000000000000", fee: { value: "2000000000000000" }, status: "error", method: "swap" },
-        ],
-        next_page_params: null,
-      });
+    const q = url.searchParams;
+    if (url.origin + url.pathname !== "https://api.etherscan.io/v2/api") return new Response("{}", { status: 404 });
+    if (q.get("apikey") !== KEY) return json({ status: "0", message: "NOTOK", result: "Invalid API Key" });
+    if (Number(q.get("chainid")) === opts.chainRefused)
+      return json({ status: "0", message: "NOTOK", result: "Free API access is not supported for this chain. Please upgrade your api plan for full chain coverage." });
+    expect(q.get("address")).toBe(ME);
+    const page = Number(q.get("page"));
+    const ok = (result: unknown[]) => json({ status: "1", message: "OK", result });
+    const none = () => json({ status: "0", message: "No transactions found", result: [] });
+    if (q.get("action") === "txlist") {
+      const all = [
+        // Received 1.5 ETH (someone else paid the fee).
+        { hash: "0xaa", timeStamp: ts("2024-02-01T10:00:00Z"), from: OTHER, to: ME, value: "1500000000000000000", gasUsed: "21000", gasPrice: "1000000000", isError: "0", functionName: "" },
+        // Swap: sent 0.5 ETH to a router, got USDC back; fee 100000 gas × 10 gwei = 0.001 ETH.
+        { hash: "0xbb", timeStamp: ts("2024-03-01T10:00:00Z"), from: ME, to: ROUTER, value: "500000000000000000", gasUsed: "100000", gasPrice: "10000000000", isError: "0", functionName: "swapExactETHForTokens(uint256 amountOutMin, address[] path)" },
+        // Failed: only the fee (100000 × 20 gwei = 0.002 ETH).
+        { hash: "0xcc", timeStamp: ts("2024-04-01T10:00:00Z"), from: ME, to: ROUTER, value: "100000000000000000", gasUsed: "100000", gasPrice: "20000000000", isError: "1", functionName: "swap()" },
+      ];
+      const size = Number(q.get("offset"));
+      const slice = all.slice((page - 1) * size, page * size);
+      return slice.length ? ok(slice) : none();
     }
-    if (url.pathname === `/1/api/v2/addresses/${ME}/token-transfers`)
-      return json({
-        items: [
-          { transaction_hash: "0xbb", timestamp: "2024-03-01T10:00:00Z", from: a(ROUTER), to: a(ME), total: { value: "1600000000", decimals: "6" }, token: { symbol: "USDC", decimals: "6", type: "ERC-20" }, log_index: 1 },
-          // Spam token with a web address for a name: left out.
-          { transaction_hash: "0xdd", timestamp: "2024-03-02T10:00:00Z", from: a(OTHER), to: a(ME), total: { value: "1000", decimals: "0" }, token: { symbol: "visit-claim.xyz for $$$", decimals: "0", type: "ERC-20" }, log_index: 0 },
-          // An NFT: left out.
-          { transaction_hash: "0xee", timestamp: "2024-03-03T10:00:00Z", from: a(OTHER), to: a(ME), total: { token_id: "7" }, token: { symbol: "PUNK", decimals: null, type: "ERC-721" }, log_index: 0 },
-        ],
-        next_page_params: null,
-      });
-    return new Response("{}", { status: 404 });
+    if (q.get("action") === "txlistinternal")
+      // A contract paid out 0.25 ETH to the wallet.
+      return ok([{ hash: "0xff", timeStamp: ts("2024-05-01T10:00:00Z"), from: ROUTER, to: ME, value: "250000000000000000", isError: "0" }]);
+    if (q.get("action") === "tokentx")
+      return ok([
+        { hash: "0xbb", timeStamp: ts("2024-03-01T10:00:00Z"), from: ROUTER, to: ME, value: "1600000000", tokenSymbol: "USDC", tokenDecimal: "6" },
+        // Spam token with a web address for a name: left out.
+        { hash: "0xdd", timeStamp: ts("2024-03-02T10:00:00Z"), from: OTHER, to: ME, value: "1000", tokenSymbol: "visit-claim.xyz for $$$", tokenDecimal: "0" },
+      ]);
+    return none();
   }) as Fetch;
   return { f, urls };
 }
 
-describe("EVM transaction history (Blockscout)", () => {
-  it("needs a key, imports native and token activity once, and skips spam and NFTs", async () => {
+describe("EVM transaction history (Etherscan)", () => {
+  it("needs a key, imports coin, internal and token activity once, and skips spam", async () => {
     const dir = mkdtempSync(join(tmpdir(), "cl-evm-"));
     const keysFile = join(dir, "keys.json");
-    const net = fakeBlockscout();
+    const net = fakeEtherscan();
     const app = buildApp({ fetch: net.f, keysFile, pause: 0 });
     const w = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "MetaMask", network: "Ethereum", address: ME } })).json();
 
     const noKey = await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` });
     expect(noKey.statusCode).toBe(400);
-    expect(noKey.json().error).toContain("Blockscout API key");
+    expect(noKey.json().error).toContain("Etherscan API key");
 
-    expect((await app.inject({ method: "PUT", url: "/api/keys", payload: { blockscout: "bad key!" } })).statusCode).toBe(400);
-    const saved = (await app.inject({ method: "PUT", url: "/api/keys", payload: { blockscout: KEY } })).json();
-    expect(saved.blockscout).toEqual({ set: true, ends: "y123" });
+    expect((await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: "bad key!" } })).statusCode).toBe(400);
+    const saved = (await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: KEY } })).json();
+    expect(saved.etherscan).toEqual({ set: true, ends: "5678" });
     // The key is kept out of the books and out of backups.
-    expect(JSON.parse(readFileSync(keysFile, "utf8")).keys.blockscout).toBe(KEY);
+    expect(JSON.parse(readFileSync(keysFile, "utf8")).keys.etherscan).toBe(KEY);
     expect((await app.inject({ url: "/api/backup" })).body).not.toContain(KEY);
 
     const r = (await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json();
-    expect(r).toMatchObject({ imported: 3, alreadyThere: 0, read: { transactions: 3, tokenTransfers: 3 }, truncated: false, skippedTokens: 1 });
-    // Paging followed next_page_params.
-    expect(net.urls.some((u) => u.includes("block_number=100"))).toBe(true);
+    expect(r).toMatchObject({ imported: 4, alreadyThere: 0, read: { transactions: 3, internal: 1, tokenTransfers: 2 }, truncated: false, skippedTokens: 1 });
+    expect(net.urls.every((u) => u.includes("chainid=1&"))).toBe(true);
 
-    const tx = (await app.inject({ url: "/api/transactions" })).json().rows;
-    const by = Object.fromEntries(tx.map((t: { txHash: string }) => [t.txHash, t]));
-    expect(by["0xaa"]).toMatchObject({ wallet: "MetaMask" });
     const stored = (await app.inject({ url: "/api/backup" })).json().transactions;
     const s = Object.fromEntries(stored.map((t: { txHash: string }) => [t.txHash, t]));
-    expect(s["0xaa"]).toMatchObject({ received: { asset: "ETH", amount: "1.5" }, source: "chain" });
-    expect(s["0xaa"].fee).toBeUndefined(); // someone else paid the fee
+    expect(s["0xaa"]).toMatchObject({ received: { asset: "ETH", amount: "1.5" }, source: "chain", date: "2024-02-01T10:00:00.000Z" });
+    expect(s["0xaa"].fee).toBeUndefined();
     expect(s["0xbb"]).toMatchObject({ sent: { asset: "ETH", amount: "0.5" }, received: { asset: "USDC", amount: "1600" }, fee: { asset: "ETH", amount: "0.001" }, description: "On-chain: swapExactETHForTokens" });
     expect(s["0xcc"]).toMatchObject({ fee: { asset: "ETH", amount: "0.002" }, description: "Failed transaction (fee only)" });
     expect(s["0xcc"].sent).toBeUndefined();
+    expect(s["0xff"]).toMatchObject({ received: { asset: "ETH", amount: "0.25" } });
 
     // Running it again adds nothing.
     const again = (await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json();
-    expect(again).toMatchObject({ imported: 0, alreadyThere: 3 });
+    expect(again).toMatchObject({ imported: 0, alreadyThere: 4 });
   });
 
-  it("refuses wallets that aren't EVM and reports a refused key", async () => {
-    const app = buildApp({ fetch: fakeBlockscout().f, pause: 0 });
+  it("refuses wallets that aren't EVM, a wrong key, and networks outside the free plan", async () => {
+    const app = buildApp({ fetch: fakeEtherscan({ chainRefused: 8453 }).f, pause: 0 });
     const btc = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "Cold", network: "Bitcoin", address: "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq" } })).json();
     expect((await app.inject({ method: "POST", url: `/api/wallets/${btc.id}/history` })).json().error).toContain("EVM networks");
     const w = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "MetaMask", network: "Ethereum", address: ME } })).json();
-    await app.inject({ method: "PUT", url: "/api/keys", payload: { blockscout: "proapi_wrongkey" } });
+    await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: "WRONGKEYWRONGKEYWRONGKEY" } });
     const r = await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` });
-    expect(r.json().error).toBe("Blockscout refused the API key. Check it in Settings → API keys.");
+    expect(r.json().error).toBe("Etherscan refused the API key. Check it in Settings → API keys.");
     expect((await app.inject({ url: "/api/transactions" })).json().rows).toHaveLength(0);
+
+    await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: KEY } });
+    const base = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "Base wallet", network: "Base", address: ME } })).json();
+    const refused = await app.inject({ method: "POST", url: `/api/wallets/${base.id}/history` });
+    expect(refused.json().error).toContain("free plan doesn't include Base");
   });
 });
 

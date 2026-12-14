@@ -3,13 +3,14 @@ import { dirname } from "node:path";
 import { EVM_RPC, fromUnits, type Fetch } from "./live.js";
 
 /**
- * Transaction history for EVM wallets, from Blockscout's multichain API (needs a free API key
- * from dev.blockscout.com). Native-coin transactions and ERC-20 token transfers become
- * transactions in the books; NFTs and internal (contract-to-wallet) coin transfers are not read.
+ * Transaction history for EVM wallets, from Etherscan's API V2 (one free key from etherscan.io
+ * covers every network Etherscan's plan allows). Coin transactions, internal coin transfers
+ * (from contracts) and ERC-20 token transfers become transactions in the books; NFTs are not read.
  */
-export const BLOCKSCOUT = "https://api.blockscout.com";
-const MAX_PAGES = 100; // per list, 50 items a page: up to 5,000 transactions and 5,000 token transfers
-const PAUSE_MS = 250; // stays under the free plan's 5 requests a second
+export const ETHERSCAN = "https://api.etherscan.io/v2/api";
+const PAGE_SIZE = 1000;
+const MAX_PAGES = 10; // Etherscan returns at most 10,000 records per list
+const PAUSE_MS = 350; // stays under the free plan's request rate
 
 /** API keys, kept in their own file next to the books so backups never carry them. */
 export class KeyStore {
@@ -39,31 +40,21 @@ export class KeyStore {
   }
 }
 
-interface Addr {
+interface EsTx {
   hash?: string;
-}
-interface BsTx {
-  hash?: string;
-  timestamp?: string;
-  from?: Addr | null;
-  to?: Addr | null;
+  timeStamp?: string;
+  from?: string;
+  to?: string;
   value?: string;
-  fee?: { value?: string | null } | null;
-  status?: string | null;
-  method?: string | null;
+  gasUsed?: string;
+  gasPrice?: string;
+  isError?: string;
+  functionName?: string;
 }
-interface BsTransfer {
-  transaction_hash?: string;
-  timestamp?: string | null;
-  from?: Addr | null;
-  to?: Addr | null;
-  total?: { value?: string | null; decimals?: string | null } | null;
-  token?: { symbol?: string | null; decimals?: string | null; type?: string | null } | null;
-  log_index?: number;
-}
-interface Page<T> {
-  items?: T[];
-  next_page_params?: Record<string, string | number | null> | null;
+interface EsTokenTx extends EsTx {
+  tokenSymbol?: string;
+  tokenDecimal?: string;
+  logIndex?: string;
 }
 
 export interface Leg {
@@ -83,26 +74,39 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const intStr = (v: unknown): v is string => typeof v === "string" && /^\d+$/.test(v);
 const SYMBOL = /^[A-Za-z0-9.$_-]{1,20}$/;
 
-async function pages<T>(f: Fetch, url: string, apiKey: string, pause: number): Promise<{ items: T[]; truncated: boolean }> {
+/** Turns Etherscan's text answers into plain messages. */
+function etherscanError(result: unknown, network: string): Error {
+  const r = typeof result === "string" ? result : "";
+  if (/invalid api key/i.test(r)) return new Error("Etherscan refused the API key. Check it in Settings → API keys.");
+  if (/not supported for this chain|upgrade your api plan/i.test(r))
+    return new Error(`Etherscan's free plan doesn't include ${network}. Import this wallet's history as a CSV, or use a paid Etherscan plan.`);
+  if (/rate limit|limit reached/i.test(r)) return new Error("Etherscan's request limit was reached. Wait a minute and try again.");
+  return new Error(r ? `Etherscan: ${r}` : "Etherscan sent an answer the app doesn't understand");
+}
+
+async function list<T>(f: Fetch, chainId: number, network: string, action: string, address: string, apiKey: string, pause: number): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = [];
-  let params: Record<string, string> = {};
-  for (let n = 0; n < MAX_PAGES; n++) {
-    const q = new URLSearchParams({ ...params, apikey: apiKey });
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const q = new URLSearchParams({
+      chainid: String(chainId), module: "account", action, address,
+      startblock: "0", endblock: "9999999999", page: String(page), offset: String(PAGE_SIZE), sort: "asc", apikey: apiKey,
+    });
     let res: Response;
     try {
-      res = await f(`${url}?${q}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+      res = await f(`${ETHERSCAN}?${q}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
     } catch (e) {
-      throw new Error(`Could not reach api.blockscout.com (${(e as Error).message}). Check the internet connection.`);
+      throw new Error(`Could not reach api.etherscan.io (${(e as Error).message}). Check the internet connection.`);
     }
-    if (res.status === 401 || res.status === 403) throw new Error("Blockscout refused the API key. Check it in Settings → API keys.");
-    if (res.status === 404) throw new Error("Blockscout doesn't have this network or address.");
-    if (res.status === 429) throw new Error("Blockscout's request limit was reached. Wait a minute and try again.");
-    if (!res.ok) throw new Error(`api.blockscout.com answered ${res.status}`);
-    const page = (await res.json()) as Page<T>;
-    if (!Array.isArray(page.items)) throw new Error("Blockscout sent an answer the app doesn't understand");
-    items.push(...page.items);
-    if (!page.next_page_params) return { items, truncated: false };
-    params = Object.fromEntries(Object.entries(page.next_page_params).filter(([, v]) => v !== null).map(([k, v]) => [k, String(v)]));
+    if (!res.ok) throw new Error(`api.etherscan.io answered ${res.status}`);
+    const d = (await res.json()) as { status?: string; message?: string; result?: unknown };
+    if (d.status !== "1") {
+      // "No transactions found" is an empty list, not an error.
+      if (Array.isArray(d.result) && d.result.length === 0) return { items, truncated: false };
+      throw etherscanError(d.result, network);
+    }
+    if (!Array.isArray(d.result)) throw new Error("Etherscan sent an answer the app doesn't understand");
+    items.push(...(d.result as T[]));
+    if (d.result.length < PAGE_SIZE) return { items, truncated: false };
     if (pause) await sleep(pause);
   }
   return { items, truncated: true };
@@ -113,49 +117,65 @@ export async function evmHistory(f: Fetch, network: string, address: string, api
   const rpc = EVM_RPC[network];
   if (!rpc) throw new Error(`Importing history isn't available for ${network}`);
   const me = address.toLowerCase();
-  const base = `${BLOCKSCOUT}/${rpc.chainId}/api/v2/addresses/${address}`;
   const pause = opts.pause ?? PAUSE_MS;
-  const txs = await pages<BsTx>(f, `${base}/transactions`, apiKey, pause);
-  const transfers = await pages<BsTransfer>(f, `${base}/token-transfers`, apiKey, pause);
+  const txs = await list<EsTx>(f, rpc.chainId, network, "txlist", address, apiKey, pause);
+  if (pause) await sleep(pause);
+  const internal = await list<EsTx>(f, rpc.chainId, network, "txlistinternal", address, apiKey, pause);
+  if (pause) await sleep(pause);
+  const tokens = await list<EsTokenTx>(f, rpc.chainId, network, "tokentx", address, apiKey, pause);
 
   const byHash = new Map<string, { date: string; outs: Leg[]; ins: Leg[]; fee?: Leg; method?: string; failed?: boolean }>();
+  const dateOf = (t: EsTx) => (intStr(t.timeStamp) ? new Date(Number(t.timeStamp) * 1000).toISOString() : null);
   const entry = (hash: string, date: string) => {
-    let e = byHash.get(hash);
-    if (!e) byHash.set(hash, (e = { date, outs: [], ins: [] }));
+    let e = byHash.get(hash.toLowerCase());
+    if (!e) byHash.set(hash.toLowerCase(), (e = { date, outs: [], ins: [] }));
     return e;
+  };
+  const coin = (t: EsTx, e: ReturnType<typeof entry>) => {
+    const from = t.from?.toLowerCase();
+    const to = t.to?.toLowerCase();
+    if (!intStr(t.value) || BigInt(t.value) === 0n || from === to) return;
+    const leg = { asset: rpc.symbol, amount: fromUnits(BigInt(t.value), 18) };
+    if (from === me) e.outs.push(leg);
+    else if (to === me) e.ins.push(leg);
   };
   let skipped = 0;
 
   for (const t of txs.items) {
-    if (!t.hash || !t.timestamp || Number.isNaN(Date.parse(t.timestamp))) continue;
-    const from = t.from?.hash?.toLowerCase();
-    const to = t.to?.hash?.toLowerCase();
-    const e = entry(t.hash, t.timestamp);
-    e.method = t.method ?? undefined;
-    e.failed = t.status === "error";
-    if (from === me && intStr(t.fee?.value) && BigInt(t.fee!.value!) > 0n) e.fee = { asset: rpc.symbol, amount: fromUnits(BigInt(t.fee!.value!), 18) };
-    if (e.failed || !intStr(t.value) || BigInt(t.value) === 0n || from === to) continue;
-    const leg = { asset: rpc.symbol, amount: fromUnits(BigInt(t.value), 18) };
-    if (from === me) e.outs.push(leg);
-    else if (to === me) e.ins.push(leg);
+    const date = dateOf(t);
+    if (!t.hash || !date) continue;
+    const e = entry(t.hash, date);
+    e.method = t.functionName ? t.functionName.split("(")[0] : undefined;
+    e.failed = t.isError === "1";
+    // The fee is gas used × gas price (on rollups, the separate L1 data fee isn't included).
+    if (t.from?.toLowerCase() === me && intStr(t.gasUsed) && intStr(t.gasPrice)) {
+      const fee = BigInt(t.gasUsed) * BigInt(t.gasPrice);
+      if (fee > 0n) e.fee = { asset: rpc.symbol, amount: fromUnits(fee, 18) };
+    }
+    if (!e.failed) coin(t, e);
   }
-  for (const t of transfers.items) {
-    if (!t.transaction_hash || !t.timestamp || Number.isNaN(Date.parse(t.timestamp))) continue;
-    if (t.token?.type && t.token.type !== "ERC-20") continue;
-    const symbol = t.token?.symbol?.trim() ?? "";
-    const decimals = t.total?.decimals ?? t.token?.decimals;
+  for (const t of internal.items) {
+    const date = dateOf(t);
+    if (!t.hash || !date || t.isError === "1") continue;
+    const e = entry(t.hash, date);
+    if (!e.failed) coin(t, e);
+  }
+  for (const t of tokens.items) {
+    const date = dateOf(t);
+    if (!t.hash || !date) continue;
+    const symbol = t.tokenSymbol?.trim() ?? "";
     // Tokens with odd names (often spam) or without decimals are left out and counted.
-    if (!SYMBOL.test(symbol) || !intStr(decimals) || Number(decimals) > 36 || !intStr(t.total?.value)) {
+    if (!SYMBOL.test(symbol) || !intStr(t.tokenDecimal) || Number(t.tokenDecimal) > 36 || !intStr(t.value)) {
       skipped++;
       continue;
     }
-    if (BigInt(t.total!.value!) === 0n) continue;
-    const from = t.from?.hash?.toLowerCase();
-    const to = t.to?.hash?.toLowerCase();
+    if (BigInt(t.value) === 0n) continue;
+    const from = t.from?.toLowerCase();
+    const to = t.to?.toLowerCase();
     if (from === to) continue;
-    const e = entry(t.transaction_hash, t.timestamp);
+    const e = entry(t.hash, date);
     if (e.failed) continue;
-    const leg = { asset: symbol.toUpperCase(), amount: fromUnits(BigInt(t.total!.value!), Number(decimals)) };
+    const leg = { asset: symbol.toUpperCase(), amount: fromUnits(BigInt(t.value), Number(t.tokenDecimal)) };
     if (from === me) e.outs.push(leg);
     else if (to === me) e.ins.push(leg);
   }
@@ -163,12 +183,17 @@ export async function evmHistory(f: Fetch, network: string, address: string, api
   const out: ChainTx[] = [];
   for (const [hash, e] of [...byHash].sort((a, b) => a[1].date.localeCompare(b[1].date))) {
     const what = e.failed ? "Failed transaction (fee only)" : e.method ? `On-chain: ${e.method}` : "On-chain transaction";
-    const first: ChainTx = { date: new Date(e.date).toISOString(), txHash: hash, description: what, sent: e.outs[0], received: e.ins[0], fee: e.fee };
+    const first: ChainTx = { date: e.date, txHash: hash, description: what, sent: e.outs[0], received: e.ins[0], fee: e.fee };
     if (first.sent || first.received || first.fee) out.push(first);
     // Further legs of the same transaction (e.g. a swap paying out two tokens) get their own records.
     const rest = [...e.outs.slice(1).map((l) => ({ sent: l })), ...e.ins.slice(1).map((l) => ({ received: l }))];
     rest.forEach((r, i) => out.push({ date: first.date, txHash: `${hash}:${i + 2}`, description: `${what} (part ${i + 2})`, ...r }));
   }
   for (const r of out) for (const k of ["sent", "received", "fee"] as const) if (!r[k]) delete r[k];
-  return { transactions: out, read: { transactions: txs.items.length, tokenTransfers: transfers.items.length }, truncated: txs.truncated || transfers.truncated, skippedTokens: skipped };
+  return {
+    transactions: out,
+    read: { transactions: txs.items.length, internal: internal.items.length, tokenTransfers: tokens.items.length },
+    truncated: txs.truncated || internal.truncated || tokens.truncated,
+    skippedTokens: skipped,
+  };
 }
