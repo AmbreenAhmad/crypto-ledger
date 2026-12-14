@@ -295,6 +295,7 @@ async function renderWallets(ct) {
     if (r.date < s.from) s.from = r.date;
     if (r.date > s.to) s.to = r.date;
   }
+  S.wspan = span;
   const dates = (w) => {
     const s = span[w.name];
     if (!s) return `<div class="wdates tm">No transactions yet, so no dates.</div>`;
@@ -1172,17 +1173,33 @@ const askEtherscanKey = (then) => askKey("etherscan", then);
 async function importHistory(w, btn) {
   const k = await api("GET", "/api/keys");
   if (!k.etherscan.set) return askEtherscanKey(() => importHistory(w, btn));
+  const have = S.wspan?.[w.name];
+  const today = new Date().toISOString().slice(0, 10);
+  modal(`Import history: ${w.name}`, `<p>Choose the dates to bring in from ${esc(w.network)}. Leave a date empty for no limit on that side.</p>
+    <div class="row2"><div><label>From</label><input type="date" name="from" max="${today}" /></div>
+    <div><label>To</label><input type="date" name="to" max="${today}" /></div></div>
+    <p class="tm" style="font-size:12px">${have ? `Already in your books: ${esc(fmtDay(have.from))} to ${esc(fmtDay(have.to))}. ` : ""}Transactions already in your books are skipped, so overlapping dates are safe. Dates are UTC.</p>`, {
+    okText: "Import",
+    onOk: (f) => {
+      const from = f.get("from") || "", to = f.get("to") || "";
+      if (from && to && from > to) throw new Error("The From date is after the To date");
+      runImportHistory(w, btn, { from, to });
+    },
+  });
+}
+
+async function runImportHistory(w, btn, range) {
   btn.disabled = true;
   btn.textContent = "Importing… (can take a minute)";
   try {
-    const r = await api("POST", `/api/wallets/${w.id}/history`);
+    const r = await api("POST", `/api/wallets/${w.id}/history`, range);
     await refresh();
     const notes = [
       r.alreadyThere ? `${plural(r.alreadyThere, "transaction")} already in your books were skipped.` : "",
       r.skippedTokens ? `${plural(r.skippedTokens, "token transfer")} with unusual token names (often spam) were left out.` : "",
       r.truncated ? "This wallet has more history than one import reads (10,000 of each kind). Run it again later or import the rest as CSV." : "",
     ].filter(Boolean);
-    modal(`Imported ${plural(r.imported, "transaction")}`, `<p>Read ${plural(r.read.transactions, "transaction")}, ${plural(r.read.internal, "internal transfer")} and ${plural(r.read.tokenTransfers, "token transfer")} for <b>${esc(w.name)}</b> on ${esc(w.network)} from Etherscan.</p>
+    modal(`Imported ${plural(r.imported, "transaction")}`, `<p>Read ${plural(r.read.transactions, "transaction")}, ${plural(r.read.internal, "internal transfer")} and ${plural(r.read.tokenTransfers, "token transfer")} for <b>${esc(w.name)}</b> on ${esc(w.network)} from Etherscan${range.from || range.to ? `, dated ${range.from ? esc(fmtDay(range.from)) : "the start"} to ${range.to ? esc(fmtDay(range.to)) : "today"}` : ""}.</p>
       ${r.from ? `<p>Dates added: <b>${esc(fmtDay(r.from))}</b> to <b>${esc(fmtDay(r.to))}</b>.</p>` : ""}
       ${notes.map((n) => `<p class="tm">${esc(n)}</p>`).join("")}
       <p class="tm">Not read: NFTs. Next: Get prices, then review the new transactions.</p>`, {
@@ -1190,7 +1207,7 @@ async function importHistory(w, btn) {
       onOk: () => ((S.tx.wallet = w.name), (S.tx.tab = "all"), go("transactions")),
     });
   } catch (e) {
-    if (/API key/.test(e.message) && /refused/.test(e.message)) askEtherscanKey(() => importHistory(w, btn));
+    if (/API key/.test(e.message) && /refused/.test(e.message)) askEtherscanKey(() => runImportHistory(w, btn, range));
     else toast(e.message);
     btn.disabled = false;
     btn.textContent = "Import history";
@@ -1477,6 +1494,7 @@ const HELP = [
     ["Import an Ethereum (EVM) wallet's history", `<p>Works for Ethereum, Base, Arbitrum One, Optimism, Polygon PoS, BNB Smart Chain and Avalanche C-Chain.</p>
       <ol><li>Add the wallet on <a href="#wallets">Wallet/Bank Connection</a> with its network and public address (starts with 0x).</li>
       <li>Press <b>Import history</b> on its card. The first time, it asks for a free Etherscan API key and shows how to get one.</li>
+      <li>Choose the <b>From</b> and <b>To</b> dates you want to bring in (leave one empty for no limit), then press Import. Transactions already in your books are skipped.</li>
       <li>Then press <b>Get prices</b> on Prices and review the new transactions.</li></ol>
       <p>It reads coin transactions, coins sent by contracts (internal transfers) and token transfers (ERC-20). NFTs are not read. Etherscan's free plan doesn't cover every network (for example Base, BNB Smart Chain and Avalanche need a paid plan); for those, import a CSV. Running it again only adds what's new. <b>Check on-chain</b> needs no key: it reads the coin and the main tokens (USDC, USDT, DAI, WETH, WBTC where they exist).</p>`],
     ["Why does a transaction say \"price needed\"?", `<p>Its value in dollars isn't known. Press "Get prices" on <a href="#prices">Prices</a>, import a prices CSV, or type the value on the transaction.</p>`],

@@ -84,12 +84,30 @@ function etherscanError(result: unknown, network: string): Error {
   return new Error(r ? `Etherscan: ${r}` : "Etherscan sent an answer the app doesn't understand");
 }
 
-async function list<T>(f: Fetch, chainId: number, network: string, action: string, address: string, apiKey: string, pause: number): Promise<{ items: T[]; truncated: boolean }> {
+interface Blocks {
+  start: string;
+  end: string;
+}
+
+/** The block number nearest a time (Etherscan's block lookup); null when it can't be found. */
+async function blockAt(f: Fetch, chainId: number, apiKey: string, unix: number, closest: "before" | "after"): Promise<string | null> {
+  const q = new URLSearchParams({ chainid: String(chainId), module: "block", action: "getblocknobytime", timestamp: String(unix), closest, apikey: apiKey });
+  try {
+    const res = await f(`${ETHERSCAN}?${q}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) return null;
+    const d = (await res.json()) as { status?: string; result?: unknown };
+    return d.status === "1" && intStr(d.result) ? d.result : null;
+  } catch {
+    return null;
+  }
+}
+
+async function list<T>(f: Fetch, chainId: number, network: string, action: string, address: string, apiKey: string, pause: number, blocks: Blocks): Promise<{ items: T[]; truncated: boolean }> {
   const items: T[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const q = new URLSearchParams({
       chainid: String(chainId), module: "account", action, address,
-      startblock: "0", endblock: "9999999999", page: String(page), offset: String(PAGE_SIZE), sort: "asc", apikey: apiKey,
+      startblock: blocks.start, endblock: blocks.end, page: String(page), offset: String(PAGE_SIZE), sort: "asc", apikey: apiKey,
     });
     let res: Response;
     try {
@@ -112,20 +130,48 @@ async function list<T>(f: Fetch, chainId: number, network: string, action: strin
   return { items, truncated: true };
 }
 
-/** Reads a wallet's history and turns it into transactions (one per leg beyond the first pair). */
-export async function evmHistory(f: Fetch, network: string, address: string, apiKey: string, opts: { pause?: number } = {}) {
+export interface HistoryOptions {
+  pause?: number;
+  /** First day to import (YYYY-MM-DD, UTC), inclusive. */
+  from?: string;
+  /** Last day to import (YYYY-MM-DD, UTC), inclusive. */
+  to?: string;
+}
+
+/**
+ * Reads a wallet's history and turns it into transactions (one per leg beyond the first pair).
+ * With from/to, only transactions dated on those days (UTC) are kept; Etherscan is asked for the
+ * matching block range so a long history doesn't use up the 10,000-record limit on other dates.
+ */
+export async function evmHistory(f: Fetch, network: string, address: string, apiKey: string, opts: HistoryOptions = {}) {
   const rpc = EVM_RPC[network];
   if (!rpc) throw new Error(`Importing history isn't available for ${network}`);
   const me = address.toLowerCase();
   const pause = opts.pause ?? PAUSE_MS;
-  const txs = await list<EsTx>(f, rpc.chainId, network, "txlist", address, apiKey, pause);
+  const fromMs = opts.from ? Date.parse(`${opts.from}T00:00:00Z`) : -Infinity;
+  const toMs = opts.to ? Date.parse(`${opts.to}T00:00:00Z`) + 86_400_000 - 1 : Infinity;
+  const blocks: Blocks = { start: "0", end: "9999999999" };
+  if (opts.from) {
+    blocks.start = (await blockAt(f, rpc.chainId, apiKey, Math.floor(fromMs / 1000), "after")) ?? "0";
+    if (pause) await sleep(pause);
+  }
+  if (opts.to && toMs < Date.now()) {
+    blocks.end = (await blockAt(f, rpc.chainId, apiKey, Math.floor(toMs / 1000), "before")) ?? "9999999999";
+    if (pause) await sleep(pause);
+  }
+  const txs = await list<EsTx>(f, rpc.chainId, network, "txlist", address, apiKey, pause, blocks);
   if (pause) await sleep(pause);
-  const internal = await list<EsTx>(f, rpc.chainId, network, "txlistinternal", address, apiKey, pause);
+  const internal = await list<EsTx>(f, rpc.chainId, network, "txlistinternal", address, apiKey, pause, blocks);
   if (pause) await sleep(pause);
-  const tokens = await list<EsTokenTx>(f, rpc.chainId, network, "tokentx", address, apiKey, pause);
+  const tokens = await list<EsTokenTx>(f, rpc.chainId, network, "tokentx", address, apiKey, pause, blocks);
 
   const byHash = new Map<string, { date: string; outs: Leg[]; ins: Leg[]; fee?: Leg; method?: string; failed?: boolean }>();
-  const dateOf = (t: EsTx) => (intStr(t.timeStamp) ? new Date(Number(t.timeStamp) * 1000).toISOString() : null);
+  // Outside the chosen days counts as no date, so the record is left out.
+  const dateOf = (t: EsTx) => {
+    if (!intStr(t.timeStamp)) return null;
+    const ms = Number(t.timeStamp) * 1000;
+    return ms >= fromMs && ms <= toMs ? new Date(ms).toISOString() : null;
+  };
   const entry = (hash: string, date: string) => {
     let e = byHash.get(hash.toLowerCase());
     if (!e) byHash.set(hash.toLowerCase(), (e = { date, outs: [], ins: [] }));
