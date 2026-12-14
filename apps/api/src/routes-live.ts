@@ -3,7 +3,7 @@ import { z } from "zod";
 import { Decimal, ZERO, holdings, sum, toCsv } from "@cryptoledger/core";
 import { parseCsvRecords } from "@cryptoledger/importers";
 import { compute, latestPrices, transactionRows } from "./books.js";
-import { coinbaseCloses, readWallet, readable, type Fetch } from "./live.js";
+import { cmcCloses, coinbaseCloses, readWallet, readable, type Fetch } from "./live.js";
 import { evmHistory, type KeyStore } from "./evm-history.js";
 import { EVM_RPC } from "./live.js";
 import { bookQuantityAt } from "./recon.js";
@@ -29,8 +29,12 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
   };
 
   // ---------------- Get prices (Coinbase Exchange daily closes) ----------------
-  app.post("/api/prices/fetch", async () => {
+  app.post("/api/prices/fetch", async (req) => {
     const b = B();
+    const { source } = z.object({ source: z.enum(["coinbase", "coinmarketcap"]).optional() }).parse(req.body ?? {});
+    const from = source ?? b.settings.priceSource ?? "coinbase";
+    const cmcKey = keys.get("coinmarketcap");
+    if (from === "coinmarketcap" && !cmcKey) throw new HttpError(400, "Add your free CoinMarketCap API key first (Settings → API keys)");
     const today = ymd(new Date());
     const yesterday = ymd(new Date(Date.now() - DAY));
     const have = new Set(b.prices.map((p) => `${p.asset}|${p.date}`));
@@ -46,13 +50,15 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
 
     const results: { asset: string; recorded: number; missing: { day: string; why: string }[] }[] = [];
     for (const [asset, days] of want) {
-      const { closes, missing } = await coinbaseCloses(f, asset, [...days]);
-      for (const [day, price] of closes) b.prices.push({ asset, date: day, price, source: "Coinbase Exchange (daily close, UTC)" });
-      results.push({ asset, recorded: closes.size, missing });
+      const r = from === "coinmarketcap" ? await cmcCloses(f, cmcKey!, asset, [...days]) : await coinbaseCloses(f, asset, [...days]);
+      const label = from === "coinmarketcap" ? `CoinMarketCap daily quote, UTC${"coin" in r && r.coin ? `: ${r.coin}` : ""}` : "Coinbase Exchange (daily close, UTC)";
+      for (const [day, price] of r.closes) b.prices.push({ asset, date: day, price, source: label.slice(0, 80) });
+      results.push({ asset, recorded: r.closes.size, missing: r.missing });
     }
     const recorded = results.reduce((n, r) => n + r.recorded, 0);
-    if (recorded) store.audit("import", "price", `Fetched ${recorded} daily closes from Coinbase Exchange`);
-    return done({ asked: [...want.values()].reduce((n, s) => n + s.size, 0), recorded, results });
+    const name = from === "coinmarketcap" ? "CoinMarketCap" : "Coinbase Exchange";
+    if (recorded) store.audit("import", "price", `Fetched ${recorded} daily prices from ${name}`);
+    return done({ source: from, asked: [...want.values()].reduce((n, s) => n + s.size, 0), recorded, results });
   });
 
   // ---------------- Wallet balances (on-chain, read-only) ----------------
@@ -99,13 +105,19 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
   }));
 
   // ---------------- EVM history (Etherscan API V2, needs a free API key) ----------------
-  app.get("/api/keys", async () => ({ etherscan: keys.masked("etherscan") }));
+  const KEY_NAMES = { etherscan: "Etherscan", coinmarketcap: "CoinMarketCap" } as const;
+  const allKeys = () => ({ etherscan: keys.masked("etherscan"), coinmarketcap: keys.masked("coinmarketcap") });
+  app.get("/api/keys", async () => allKeys());
   app.put("/api/keys", async (req) => {
-    const b = z.object({ etherscan: z.union([z.null(), z.string().trim().regex(/^[A-Za-z0-9]{20,64}$/, "That doesn't look like an API key")]) }).parse(req.body);
-    keys.set("etherscan", b.etherscan);
-    store.audit("update", "api key", b.etherscan ? "Saved the Etherscan API key" : "Removed the Etherscan API key");
+    const key = z.union([z.null(), z.string().trim().regex(/^[A-Za-z0-9-]{20,64}$/, "That doesn't look like an API key")]).optional();
+    const b = z.object({ etherscan: key, coinmarketcap: key }).parse(req.body);
+    for (const k of Object.keys(KEY_NAMES) as (keyof typeof KEY_NAMES)[]) {
+      if (b[k] === undefined) continue;
+      keys.set(k, b[k]);
+      store.audit("update", "api key", b[k] ? `Saved the ${KEY_NAMES[k]} API key` : `Removed the ${KEY_NAMES[k]} API key`);
+    }
     store.save();
-    return { etherscan: keys.masked("etherscan") };
+    return allKeys();
   });
   app.post<{ Params: { id: string } }>("/api/wallets/:id/history", async (req) => {
     const w = B().wallets.find((x) => x.id === req.params.id);
@@ -299,7 +311,7 @@ function integrationsPreview(b: Books) {
     ["GET", "/api/tax", "Tax engine (method, year; csv=disposals|lots)"],
     ["GET", "/api/journal", "Journal entries"],
     ["GET/POST", "/api/recon, /api/recon/balances, /api/recon/run", "Reconciliation"],
-    ["GET/POST/DELETE", "/api/prices, /api/prices/fetch", "Prices; fetch daily closes"],
+    ["GET/POST/DELETE", "/api/prices, /api/prices/fetch", "Prices; fetch daily prices (Coinbase or CoinMarketCap)"],
     ["POST", "/api/wallets/{id}/check, /api/wallets/refresh", "Read balances from the networks"],
     ["POST", "/api/wallets/{id}/history", "Import an EVM wallet's transaction history (Etherscan)"],
     ["GET/PUT", "/api/keys", "API keys (only whether one is set is shown)"],

@@ -1064,8 +1064,11 @@ async function renderPrices(ct) {
   const hist = d.rows.filter((r) => r.asset === S.pr.asset).sort((a, b) => a.date.localeCompare(b.date));
   const badge = (t) => (t.status === "ok" ? `<span class="chip grn">recorded</span>` : t.status === "stale" ? `<span class="chip yel">stale · ${t.ageDays} days</span>` : `<span class="chip red">no price</span>`);
   ct.innerHTML = `<div class="ph"><div><h2>Prices</h2><div class="sub">Recorded prices with source and date · ${plural(d.tokens.length, "token")} · ${plural(d.rows.length, "recorded price")} · base currency ${esc(d.base)}</div></div>
-      <div class="acts"><button class="bt bt-g" id="pr-get" title="Fetch daily closes from Coinbase Exchange's public API for every day a transaction needs a price, plus yesterday's close for what you hold">⟳ Get prices</button><a class="bt bt-g" href="/api/prices/missing.csv">⬇ Missing prices CSV</a><button class="bt bt-g" id="pr-imp">⬆ Import CSV Prices</button><button class="bt" id="pr-add">+ Record Price</button></div></div>
-    <div class="card" style="padding:10px 16px"><span class="tm">Source:</span> prices you record or import (Asset, Date, Price). A transaction uses the price of its own UTC day, or up to ${d.matchDays} day${d.matchDays === 1 ? "" : "s"} before (Settings). <b>⟳ Get prices</b> fills missing days with Coinbase Exchange daily closes (UTC), only when you press it.</div>
+      <div class="acts" style="align-items:center"><select id="pr-src" style="width:auto" title="Where Get prices fetches from">
+        <option value="coinbase" ${S.state.settings.priceSource !== "coinmarketcap" ? "selected" : ""}>Coinbase (no key)</option>
+        <option value="coinmarketcap" ${S.state.settings.priceSource === "coinmarketcap" ? "selected" : ""}>CoinMarketCap (key)</option></select>
+      <button class="bt bt-g" id="pr-get" title="Fetch daily prices for every day a transaction needs a price, plus yesterday's price for what you hold">⟳ Get prices</button><a class="bt bt-g" href="/api/prices/missing.csv">⬇ Missing prices CSV</a><button class="bt bt-g" id="pr-imp">⬆ Import CSV Prices</button><button class="bt" id="pr-add">+ Record Price</button></div></div>
+    <div class="card" style="padding:10px 16px"><span class="tm">Source:</span> prices you record or import (Asset, Date, Price). A transaction uses the price of its own UTC day, or up to ${d.matchDays} day${d.matchDays === 1 ? "" : "s"} before (Settings). <b>⟳ Get prices</b> fills missing days from the source you pick: Coinbase Exchange daily closes (no key) or CoinMarketCap daily quotes (free key; about the last 12 months on the free plan). Only when you press it.</div>
     ${d.tokens.length ? `<div class="tiles">${d.tokens.map((t) => `<div class="tile clk" data-a="${esc(t.asset)}" style="cursor:pointer;${t.asset === S.pr.asset ? "border-color:var(--pink)" : ""}">
         <div style="display:flex;justify-content:space-between"><b>${esc(t.asset)}</b>${badge(t)}</div>
         <div class="st-v" style="font-size:18px">${t.price ? price(t.price) : "—"}</div>
@@ -1079,19 +1082,28 @@ async function renderPrices(ct) {
       </tbody></table></div>` : `<div class="empty"><h3>💰 No recorded prices yet</h3><p>Add prices for specific dates, useful for period-end valuations and audit prices. Record the source for each.</p></div>`}</div>`;
   ct.querySelectorAll("[data-a]").forEach((t) => (t.onclick = () => ((S.pr.asset = t.dataset.a), renderPrices(ct))));
   $("#pr-imp").onclick = importPricesCsv;
+  $("#pr-src").onchange = async (e) => {
+    try {
+      await api("PUT", "/api/settings", { ...S.state.settings, priceSource: e.target.value });
+      S.state.settings.priceSource = e.target.value;
+      if (e.target.value === "coinmarketcap" && !(await api("GET", "/api/keys")).coinmarketcap.set) askKey("coinmarketcap");
+    } catch (err) { toast(err.message); }
+  };
   $("#pr-get").onclick = async () => {
     const b = $("#pr-get");
+    const source = $("#pr-src").value;
+    if (source === "coinmarketcap" && !(await api("GET", "/api/keys")).coinmarketcap.set) return askKey("coinmarketcap", () => $("#pr-get")?.click());
     b.disabled = true;
     b.textContent = "Fetching…";
     try {
-      const r = await api("POST", "/api/prices/fetch");
+      const r = await api("POST", "/api/prices/fetch", { source });
       await refresh(); // first: refreshing the page closes any open window
       const missing = r.results.flatMap((x) => x.missing.map((m) => `${x.asset} ${m.day}: ${m.why}`));
       if (!r.asked) toast("Nothing to fetch: every needed day already has a price");
       else if (missing.length)
         modal(`Recorded ${plural(r.recorded, "price")}`, `<p>${missing.length} of ${r.asked} days could not be fetched. Record those by hand or import a CSV.</p>
           <div class="err-box">${missing.slice(0, 40).map(esc).join("\n")}${missing.length > 40 ? `\n…and ${missing.length - 40} more` : ""}</div>`, { cancelText: "Close" });
-      else toast(`Recorded ${plural(r.recorded, "price")} from Coinbase Exchange`);
+      else toast(`Recorded ${plural(r.recorded, "price")} from ${r.source === "coinmarketcap" ? "CoinMarketCap" : "Coinbase Exchange"}`);
     } catch (e) {
       toast(e.message);
       b.disabled = false;
@@ -1124,16 +1136,27 @@ const ETHERSCAN_HELP = `<p>Reading a wallet's full history uses Etherscan's API.
   <li>Go to <a href="https://etherscan.io/apidashboard" target="_blank" rel="noopener">API Dashboard</a> and click <b>Add</b> to create an API key.</li>
   <li>Copy the key (34 letters and numbers) and paste it below. It is kept on this computer only, never in backups.</li></ol>
   <p class="tm" style="font-size:12px">One key works for every network. Etherscan's free plan covers Ethereum, Arbitrum One, Optimism and Polygon among others; some networks (for example Base, BNB Smart Chain, Avalanche) need a paid plan.</p>`;
-function askEtherscanKey(then) {
-  modal("Add your Etherscan API key", `${ETHERSCAN_HELP}<label>API key</label><input name="key" required autocomplete="off" placeholder="e.g. ABCD1234…" />`, {
+const CMC_HELP = `<p>Prices from CoinMarketCap need a free API key:</p>
+  <ol><li>Open <a href="https://pro.coinmarketcap.com/signup" target="_blank" rel="noopener">pro.coinmarketcap.com/signup</a> and choose the free <b>Basic</b> plan.</li>
+  <li>After confirming your email, the API key is shown on the <a href="https://pro.coinmarketcap.com/account" target="_blank" rel="noopener">dashboard</a> (Copy Key).</li>
+  <li>Paste it below. It is kept on this computer only, never in backups.</li></ol>
+  <p class="tm" style="font-size:12px">The free plan has daily prices for about the last 12 months. For older dates, use Coinbase or import a prices CSV.</p>`;
+const KEYS = {
+  etherscan: { title: "Add your Etherscan API key", help: () => ETHERSCAN_HELP, name: "Etherscan", placeholder: "e.g. ABCD1234…" },
+  coinmarketcap: { title: "Add your CoinMarketCap API key", help: () => CMC_HELP, name: "CoinMarketCap", placeholder: "e.g. 1a2b3c4d-…" },
+};
+function askKey(kind, then) {
+  const k = KEYS[kind];
+  modal(k.title, `${k.help()}<label>API key</label><input name="key" required autocomplete="off" placeholder="${esc(k.placeholder)}" />`, {
     okText: "Save key",
     onOk: async (f) => {
-      await api("PUT", "/api/keys", { etherscan: f.get("key").trim() });
+      await api("PUT", "/api/keys", { [kind]: f.get("key").trim() });
       toast("Key saved");
       if (then) setTimeout(then, 0);
     },
   });
 }
+const askEtherscanKey = (then) => askKey("etherscan", then);
 async function importHistory(w, btn) {
   const k = await api("GET", "/api/keys");
   if (!k.etherscan.set) return askEtherscanKey(() => importHistory(w, btn));
@@ -1355,7 +1378,7 @@ async function renderSettings(ct) {
     </div><div>
       <div class="card"><h3>Appearance</h3><select id="st-theme">${[["system", "Match my system"], ["light", "Light"], ["dark", "Dark"]].map(([v, n]) => `<option value="${v}" ${theme === v ? "selected" : ""}>${n}</option>`).join("")}</select>
         <p class="tm" style="font-size:12px">Saved in this browser only; it doesn't change your books.</p></div>
-      <div class="card"><h3>API keys</h3><div class="sub">Used only when you press Import history on an EVM wallet. Kept on this computer, never in backups.</div>
+      <div class="card"><h3>API keys</h3><div class="sub">Etherscan is used by Import history on EVM wallets; CoinMarketCap by Get prices when you pick it. Kept on this computer, never in backups.</div>
         <div id="st-keys" class="tm">…</div></div>
       ${S.user ? `<div class="card"><h3>Sign-in</h3><div class="sub">Signed in as <b>${esc(S.user)}</b></div><button class="bt bt-g" id="st-pw">Change password</button></div>` : ""}
       <div class="card"><h3>Labels (${d.labels.length})</h3><div class="sub">Set on a transaction to change how it's treated</div>
@@ -1366,11 +1389,11 @@ async function renderSettings(ct) {
     </div></div>`;
   api("GET", "/api/keys").then((k) => {
     const el = $("#st-keys");
-    el.innerHTML = k.etherscan.set
-      ? `Etherscan: <b>set</b> (ends …${esc(k.etherscan.ends)}) <button class="bt bt-g bt-sm" id="st-key-ch">Change</button> <button class="bt bt-g bt-sm" id="st-key-rm">Remove</button>`
-      : `Etherscan: not set <button class="bt bt-g bt-sm" id="st-key-ch">Add key</button>`;
-    $("#st-key-ch").onclick = () => askEtherscanKey(() => refresh());
-    if ($("#st-key-rm")) $("#st-key-rm").onclick = async () => { await api("PUT", "/api/keys", { etherscan: null }); toast("Key removed"); refresh(); };
+    el.innerHTML = Object.entries(KEYS).map(([kind, def]) => `<div style="padding:4px 0">${def.name}: ${k[kind].set
+      ? `<b>set</b> (ends …${esc(k[kind].ends)}) <button class="bt bt-g bt-sm" data-key-ch="${kind}">Change</button> <button class="bt bt-g bt-sm" data-key-rm="${kind}">Remove</button>`
+      : `not set <button class="bt bt-g bt-sm" data-key-ch="${kind}">Add key</button>`}</div>`).join("");
+    el.querySelectorAll("[data-key-ch]").forEach((x) => (x.onclick = () => askKey(x.dataset.keyCh, () => refresh())));
+    el.querySelectorAll("[data-key-rm]").forEach((x) => (x.onclick = async () => { await api("PUT", "/api/keys", { [x.dataset.keyRm]: null }); toast("Key removed"); refresh(); }));
   }).catch(() => {});
   if ($("#st-pw")) $("#st-pw").onclick = () => modal("Change password", `<label>Current password</label><input name="current" type="password" required autocomplete="current-password" />
       <label>New password (at least 8 characters)</label><input name="next" type="password" required minlength="8" autocomplete="new-password" />
@@ -1444,6 +1467,10 @@ const HELP = [
       <li>Then press <b>Get prices</b> on Prices and review the new transactions.</li></ol>
       <p>It reads coin transactions, coins sent by contracts (internal transfers) and token transfers (ERC-20). NFTs are not read. Etherscan's free plan doesn't cover every network (for example Base, BNB Smart Chain and Avalanche need a paid plan); for those, import a CSV. Running it again only adds what's new. <b>Check on-chain</b> needs no key: it reads the coin and the main tokens (USDC, USDT, DAI, WETH, WBTC where they exist).</p>`],
     ["Why does a transaction say \"price needed\"?", `<p>Its value in dollars isn't known. Press "Get prices" on <a href="#prices">Prices</a>, import a prices CSV, or type the value on the transaction.</p>`],
+    ["Where do prices come from? (Coinbase or CoinMarketCap)", `<p>On <a href="#prices">Prices</a>, pick the source next to <b>Get prices</b>:</p>
+      <ul><li><b>Coinbase</b>: daily closing prices from Coinbase Exchange, no key needed, back many years, but only for coins Coinbase trades.</li>
+      <li><b>CoinMarketCap</b>: covers far more coins. Needs a free API key (the app asks the first time and shows how to get one). The free plan has about the last 12 months; older days are listed as not fetched.</li></ul>
+      <p>Each recorded price shows its source. You can switch source and press Get prices again to fill what's still missing.</p>`],
     ["Where are my books saved?", `<p>In the file <code>data\\books.json</code> inside the crypto-ledger folder, saved after every change. It is never uploaded to GitHub. Keep a copy with Database → Download backup.</p>`],
     ["Forgot my password", `<p>The password can't be read back. To make a new sign-in (your books are kept):</p>
       <ol><li>Stop the app: click the PowerShell window and press Ctrl+C.</li>
@@ -1453,7 +1480,7 @@ const HELP = [
     ["How do I get the newest version?", `<p>Stop the app (Ctrl+C), then in PowerShell run these one at a time:</p>
       <pre>cd $HOME\\Documents\\crypto-ledger</pre><pre>git checkout main</pre><pre>git pull</pre><pre>pnpm install</pre><pre>pnpm api</pre>
       <p>Then open http://localhost:3000.</p>`],
-    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Check on-chain", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Etherscan), and only when you press them. They receive the asset names or the wallet address (and your Etherscan key), nothing else.</p>`],
+    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Check on-chain", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Etherscan, CoinMarketCap), and only when you press them. They receive the asset names or the wallet address (and your Etherscan or CoinMarketCap key), nothing else.</p>`],
     ["I made a mistake. Can I undo it?", `<p>Edit or delete the transaction; the Audit Trail keeps a record. After a restore, Database → Undo restore puts the books back. Keeping regular backups is the safest way.</p>`],
   ]],
 ];

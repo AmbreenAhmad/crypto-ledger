@@ -8,6 +8,7 @@ export type Fetch = typeof fetch;
 
 export const HOSTS = {
   coinbase: "https://api.exchange.coinbase.com",
+  coinmarketcap: "https://pro-api.coinmarketcap.com",
   mempool: "https://mempool.space",
   horizon: "https://horizon.stellar.org",
 } as const;
@@ -246,4 +247,72 @@ export async function coinbaseCloses(f: Fetch, asset: string, days: string[]): P
     i = j + 1;
   }
   return { closes, missing };
+}
+
+/**
+ * Daily USD prices from CoinMarketCap's historical quotes (needs an API key; the free Basic
+ * plan covers about the last 12 months of daily history). The quote CoinMarketCap records for
+ * each UTC day is used. Same answer shape as coinbaseCloses.
+ */
+export async function cmcCloses(f: Fetch, apiKey: string, asset: string, days: string[]): Promise<{ closes: Map<string, string>; missing: { day: string; why: string }[]; coin?: string }> {
+  const closes = new Map<string, string>();
+  const missing: { day: string; why: string }[] = [];
+  const sorted = [...new Set(days)].sort();
+  let coin: string | undefined;
+  let i = 0;
+  while (i < sorted.length) {
+    const start = new Date(`${sorted[i]}T00:00:00Z`).getTime();
+    let j = i;
+    while (j + 1 < sorted.length && new Date(`${sorted[j + 1]}T00:00:00Z`).getTime() - start < 360 * DAY) j++;
+    const end = new Date(`${sorted[j]}T00:00:00Z`).getTime() + DAY;
+    const q = new URLSearchParams({
+      symbol: asset, time_start: new Date(start).toISOString(), time_end: new Date(end).toISOString(),
+      interval: "daily", convert: "USD", count: "400",
+    });
+    const window = sorted.slice(i, j + 1);
+    i = j + 1;
+    let res: Response;
+    try {
+      res = await f(`${HOSTS.coinmarketcap}/v3/cryptocurrency/quotes/historical?${q}`, {
+        headers: { accept: "application/json", "X-CMC_PRO_API_KEY": apiKey },
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (e) {
+      throw new Error(`Could not reach pro-api.coinmarketcap.com (${(e as Error).message}). Check the internet connection.`);
+    }
+    const body = (await res.json().catch(() => ({}))) as { status?: { error_code?: number | string; error_message?: string | null }; data?: unknown };
+    const msg = body.status?.error_message ?? "";
+    if (res.status === 401) throw new Error("CoinMarketCap refused the API key. Check it in Settings → API keys.");
+    if (res.status === 429) throw new Error("CoinMarketCap's request limit was reached. Wait a minute and try again.");
+    if (res.status === 403 || /plan|subscription/i.test(msg)) {
+      // The free plan has about 12 months of daily history; older days aren't available.
+      for (const d of window) missing.push({ day: d, why: "CoinMarketCap's plan doesn't include this date (the free plan has about the last 12 months)" });
+      continue;
+    }
+    if (res.status === 400 && /symbol/i.test(msg)) {
+      for (const d of window) missing.push({ day: d, why: `CoinMarketCap doesn't know the symbol ${asset}` });
+      continue;
+    }
+    if (!res.ok) throw new Error(`CoinMarketCap: ${msg || `answered ${res.status}`}`);
+    // For a symbol, CoinMarketCap answers a list of coins using it; the first is taken and named in the source.
+    const list = (body.data as Record<string, unknown> | undefined)?.[asset] ?? (body.data as Record<string, unknown> | undefined)?.[asset.toUpperCase()];
+    const entry = (Array.isArray(list) ? list[0] : list) as { id?: number; name?: string; quotes?: { timestamp?: string; quote?: { USD?: { price?: unknown } } }[] } | undefined;
+    if (!entry || !Array.isArray(entry.quotes)) {
+      for (const d of window) missing.push({ day: d, why: `CoinMarketCap has no ${asset} prices` });
+      continue;
+    }
+    coin = `${entry.name ?? asset} (id ${entry.id ?? "?"})`;
+    const byDay = new Map<string, string>();
+    for (const qt of entry.quotes) {
+      const p = qt.quote?.USD?.price;
+      if (!qt.timestamp || typeof p !== "number" || !Number.isFinite(p) || p <= 0) continue;
+      byDay.set(qt.timestamp.slice(0, 10), plainNumber(p));
+    }
+    for (const d of window) {
+      const c = byDay.get(d);
+      if (c) closes.set(d, c);
+      else missing.push({ day: d, why: "No CoinMarketCap price for that day" });
+    }
+  }
+  return { closes, missing, coin };
 }

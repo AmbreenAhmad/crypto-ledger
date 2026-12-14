@@ -197,3 +197,67 @@ describe("DeFi Positions and Integrations", () => {
   });
 });
 const num = (v: string) => Number(v);
+
+describe("CoinMarketCap prices", () => {
+  const KEY = "1a2b3c4d-1111-2222-3333-444455556666";
+  const fakeCmc = () => {
+    const calls: { url: string; key: string | null }[] = [];
+    const f = (async (input: string | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const key = new Headers(init?.headers).get("X-CMC_PRO_API_KEY");
+      calls.push({ url: url.toString(), key });
+      const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+      if (key !== KEY) return json(401, { status: { error_code: 1001, error_message: "This API Key is invalid." } });
+      const sym = url.searchParams.get("symbol")!;
+      // Older than the free plan allows.
+      if (url.searchParams.get("time_start")!.startsWith("2022"))
+        return json(403, { status: { error_code: 1006, error_message: "Your API Key subscription plan doesn't support this endpoint." } });
+      if (sym === "SOL")
+        return json(200, { status: { error_code: 0 }, data: { SOL: [{ id: 5426, name: "Solana", symbol: "SOL", quotes: [
+          { timestamp: "2024-03-05T23:59:59.999Z", quote: { USD: { price: 131.25 } } },
+          { timestamp: "2024-03-06T23:59:59.999Z", quote: { USD: { price: 140 } } },
+        ] }] } });
+      return json(200, { status: { error_code: 0 }, data: { [sym]: [] } });
+    }) as Fetch;
+    return { f, calls };
+  };
+
+  it("fetches daily prices with the key, names the coin, and reports dates outside the plan", async () => {
+    const net = fakeCmc();
+    const app = buildApp({ fetch: net.f });
+    await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "W" } });
+    await app.inject({ method: "POST", url: "/api/transactions", payload: { date: "2024-03-05T10:00:00Z", wallet: "W", received: { asset: "SOL", amount: "2" }, label: "airdrop" } });
+    await app.inject({ method: "POST", url: "/api/transactions", payload: { date: "2022-01-05T10:00:00Z", wallet: "W", received: { asset: "SOL", amount: "1" }, label: "airdrop" } });
+
+    const noKey = await app.inject({ method: "POST", url: "/api/prices/fetch", payload: { source: "coinmarketcap" } });
+    expect(noKey.statusCode).toBe(400);
+    expect(noKey.json().error).toContain("CoinMarketCap API key");
+
+    const saved = (await app.inject({ method: "PUT", url: "/api/keys", payload: { coinmarketcap: KEY } })).json();
+    expect(saved).toEqual({ etherscan: { set: false, ends: null }, coinmarketcap: { set: true, ends: "6666" } });
+
+    // The choice is remembered in Settings.
+    const st = (await app.inject({ url: "/api/settings/summary" })).json().settings;
+    await app.inject({ method: "PUT", url: "/api/settings", payload: { ...st, priceSource: "coinmarketcap" } });
+    const r = (await app.inject({ method: "POST", url: "/api/prices/fetch", payload: {} })).json();
+    expect(r.source).toBe("coinmarketcap");
+    const sol = r.results.find((x: { asset: string }) => x.asset === "SOL");
+    expect(sol.recorded).toBeGreaterThanOrEqual(1);
+    expect(sol.missing.find((m: { day: string }) => m.day === "2022-01-05").why).toContain("free plan has about the last 12 months");
+    const p = (await app.inject({ url: "/api/prices" })).json().rows.find((x: { asset: string; date: string }) => x.asset === "SOL" && x.date === "2024-03-05");
+    expect(p).toMatchObject({ price: "131.25", source: "CoinMarketCap daily quote, UTC: Solana (id 5426)" });
+    expect(net.calls.every((c) => c.url.startsWith("https://pro-api.coinmarketcap.com/v3/cryptocurrency/quotes/historical?"))).toBe(true);
+    // Saving Settings without a source keeps the choice.
+    await app.inject({ method: "PUT", url: "/api/settings", payload: { method: "FIFO", pooling: "wallet", taxYear: null, priceMatchDays: 1, priceStaleDays: 30, reconTolerance: "0.00000001" } });
+    expect((await app.inject({ url: "/api/settings/summary" })).json().settings.priceSource).toBe("coinmarketcap");
+  });
+
+  it("reports a refused key", async () => {
+    const app = buildApp({ fetch: fakeCmc().f });
+    await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "W" } });
+    await app.inject({ method: "POST", url: "/api/transactions", payload: { date: "2024-03-05T10:00:00Z", wallet: "W", received: { asset: "SOL", amount: "2" }, label: "airdrop" } });
+    await app.inject({ method: "PUT", url: "/api/keys", payload: { coinmarketcap: "00000000-0000-0000-0000-000000000000" } });
+    const r = await app.inject({ method: "POST", url: "/api/prices/fetch", payload: { source: "coinmarketcap" } });
+    expect(r.json().error).toBe("CoinMarketCap refused the API key. Check it in Settings → API keys.");
+  });
+});
