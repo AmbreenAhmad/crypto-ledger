@@ -18,6 +18,9 @@ class HttpError extends Error {
   }
 }
 const DAY = 86_400_000;
+/** Optional days for Import history (UTC); an empty string means no limit on that side. */
+const Day = z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2024-03-12").refine((d) => !Number.isNaN(Date.parse(d)), "Not a real date")]);
+const HistoryRange = z.object({ from: Day.optional(), to: Day.optional() });
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Live prices and balances (public APIs, on request only), DeFi Positions and Integrations. */
@@ -127,7 +130,9 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     if (!ok.ok) throw new HttpError(400, ok.why);
     const key = keys.get("etherscan");
     if (!key) throw new HttpError(400, "Add your free Etherscan API key first (Settings → API keys)");
-    const h = await evmHistory(f, w.network, w.address, key, opts);
+    const body = HistoryRange.parse(req.body ?? {});
+    if (body.from && body.to && body.from > body.to) throw new HttpError(400, "The From date is after the To date");
+    const h = await evmHistory(f, w.network, w.address, key, { ...opts, from: body.from || undefined, to: body.to || undefined });
     // Skip what is already in this wallet's books (same transaction hash), so it can be run again.
     const have = new Set(B().transactions.filter((t) => t.wallet === w.name && t.txHash).map((t) => t.txHash!.toLowerCase()));
     const fresh = h.transactions.filter((t) => !have.has(t.txHash.toLowerCase()));

@@ -23,10 +23,12 @@ function fakeEtherscan(opts: { pageSize?: number; chainRefused?: number } = {}) 
     if (q.get("apikey") !== KEY) return json({ status: "0", message: "NOTOK", result: "Invalid API Key" });
     if (Number(q.get("chainid")) === opts.chainRefused)
       return json({ status: "0", message: "NOTOK", result: "Free API access is not supported for this chain. Please upgrade your api plan for full chain coverage." });
+    if (q.get("module") === "block") return json({ status: "1", message: "OK", result: q.get("timestamp") });
     expect(q.get("address")).toBe(ME);
     const page = Number(q.get("page"));
-    const ok = (result: unknown[]) => json({ status: "1", message: "OK", result });
     const none = () => json({ status: "0", message: "No transactions found", result: [] });
+    const inBlocks = (t: { timeStamp: string }) => Number(t.timeStamp) >= Number(q.get("startblock")) && Number(t.timeStamp) <= Number(q.get("endblock"));
+    const ok = (result: { timeStamp: string }[]) => (result.some(inBlocks) ? json({ status: "1", message: "OK", result: result.filter(inBlocks) }) : none());
     if (q.get("action") === "txlist") {
       const all = [
         // Received 1.5 ETH (someone else paid the fee).
@@ -37,7 +39,7 @@ function fakeEtherscan(opts: { pageSize?: number; chainRefused?: number } = {}) 
         { hash: "0xcc", timeStamp: ts("2024-04-01T10:00:00Z"), from: ME, to: ROUTER, value: "100000000000000000", gasUsed: "100000", gasPrice: "20000000000", isError: "1", functionName: "swap()" },
       ];
       const size = Number(q.get("offset"));
-      const slice = all.slice((page - 1) * size, page * size);
+      const slice = all.filter(inBlocks).slice((page - 1) * size, page * size);
       return slice.length ? ok(slice) : none();
     }
     if (q.get("action") === "txlistinternal")
@@ -109,6 +111,31 @@ describe("EVM transaction history (Etherscan)", () => {
     const base = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "Base wallet", network: "Base", address: ME } })).json();
     const refused = await app.inject({ method: "POST", url: `/api/wallets/${base.id}/history` });
     expect(refused.json().error).toContain("free plan doesn't include Base");
+  });
+});
+
+describe("Import history for chosen dates", () => {
+  it("only adds transactions on the chosen days and asks Etherscan for that block range", async () => {
+    const net = fakeEtherscan();
+    const app = buildApp({ fetch: net.f, pause: 0 });
+    const w = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "MetaMask", network: "Ethereum", address: ME } })).json();
+    await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: KEY } });
+    const url = `/api/wallets/${w.id}/history`;
+    expect((await app.inject({ method: "POST", url, payload: { from: "2024-05-01", to: "2024-02-01" } })).json().error).toBe("The From date is after the To date");
+    expect((await app.inject({ method: "POST", url, payload: { from: "12/03/2024" } })).statusCode).toBe(400);
+
+    // March 1 to April 1 (inclusive): the swap (0xbb) and the failed transaction (0xcc).
+    const r = (await app.inject({ method: "POST", url, payload: { from: "2024-03-01", to: "2024-04-01" } })).json();
+    expect(r).toMatchObject({ imported: 2, from: "2024-03-01T10:00:00.000Z", to: "2024-04-01T10:00:00.000Z" });
+    const lists = net.urls.map((u) => new URL(u).searchParams).filter((q) => q.get("module") === "account");
+    expect(lists.every((q) => q.get("startblock") === ts("2024-03-01T00:00:00Z") && q.get("endblock") === ts("2024-04-01T23:59:59Z"))).toBe(true);
+    const hashes = () => (app.inject({ url: "/api/backup" }) as Promise<{ json: () => { transactions: { txHash: string }[] } }>).then((x) => x.json().transactions.map((t) => t.txHash).sort());
+    expect(await hashes()).toEqual(["0xbb", "0xcc"]);
+
+    // Only a From date: everything from then on; days already imported are skipped.
+    const later = (await app.inject({ method: "POST", url, payload: { from: "2024-04-01", to: "" } })).json();
+    expect(later).toMatchObject({ imported: 1, alreadyThere: 1 });
+    expect(await hashes()).toEqual(["0xbb", "0xcc", "0xff"]);
   });
 });
 
