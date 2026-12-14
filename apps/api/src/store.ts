@@ -65,7 +65,7 @@ export type Contact = z.infer<typeof ContactInput> & { id: string; contactId: st
 export type GlAccount = z.infer<typeof AccountInput> & { id: string };
 export type StoredTx = z.infer<typeof TxInput> & {
   id: string;
-  source: "csv" | "manual";
+  source: "csv" | "manual" | "chain";
   batch?: string;
   createdAt: string;
   updatedAt: string;
@@ -252,7 +252,7 @@ export const BooksSchema = z.object({
     z.object({
       id: z.string().min(1), date: iso, wallet: z.string().min(1), sent: amount.optional(), received: amount.optional(), fee: amount.optional(),
       value: decimalString.optional(), label: z.enum(TX_LABELS).optional(), description: z.string().max(500).optional(), txHash: z.string().max(200).optional(),
-      category: z.string().max(20).optional(), contactId: z.string().max(60).optional(), source: z.enum(["csv", "manual"]), batch: z.string().optional(),
+      category: z.string().max(20).optional(), contactId: z.string().max(60).optional(), source: z.enum(["csv", "manual", "chain"]), batch: z.string().optional(),
       createdAt: iso, updatedAt: iso,
     }),
   ),

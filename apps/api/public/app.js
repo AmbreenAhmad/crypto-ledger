@@ -304,13 +304,14 @@ async function renderWallets(ct) {
           <span>Network</span><span>${esc(w.network)}</span>
           <span>Transactions</span><span>${(counts[w.name] || 0).toLocaleString()}</span></div>
         ${onChain(w)}
-        <div class="acts"><button class="bt bt-g bt-sm" data-tx="${esc(w.name)}">View transactions</button>${bal.readable[w.id].ok ? `<button class="bt bt-g bt-sm" data-chk="${esc(w.id)}">Check on-chain</button>` : ""}<button class="bt bt-g bt-sm" data-edit="${esc(w.id)}">Edit</button><button class="bt bt-g bt-sm" data-del="${esc(w.id)}">Delete</button></div>
+        <div class="acts"><button class="bt bt-g bt-sm" data-tx="${esc(w.name)}">View transactions</button>${bal.readable[w.id].ok ? `<button class="bt bt-g bt-sm" data-chk="${esc(w.id)}">Check on-chain</button>` : ""}${bal.readable[w.id].ok && bal.evmNetworks.includes(w.network) ? `<button class="bt bt-g bt-sm" data-hist="${esc(w.id)}" title="Bring in this wallet's transactions from the blockchain">Import history</button>` : ""}<button class="bt bt-g bt-sm" data-edit="${esc(w.id)}">Edit</button><button class="bt bt-g bt-sm" data-del="${esc(w.id)}">Delete</button></div>
       </div>`).join("")}</div>`
       : `<div class="card empty"><h3>No connections yet</h3><p>Add each wallet, exchange account or bank account you hold crypto or cash in.<br>Importing a transactions CSV also adds the wallets it names.</p>
         <button class="bt" id="w-add2">+ Add Connection</button></div>`}`;
   $("#w-add").onclick = () => showWalletForm();
   $("#w-imp").onclick = importTransactionsCsv;
   $("#w-sync").onclick = () => refreshBalances($("#w-sync"));
+  ct.querySelectorAll("[data-hist]").forEach((b) => (b.onclick = () => importHistory(ws.find((w) => w.id === b.dataset.hist), b)));
   ct.querySelectorAll("[data-chk]").forEach((b) => (b.onclick = async () => {
     b.disabled = true;
     b.textContent = "Reading…";
@@ -1112,6 +1113,48 @@ async function renderPrices(ct) {
   }));
 }
 
+// ---------- EVM history ----------
+const BLOCKSCOUT_HELP = `<p>Reading a wallet's full history uses Blockscout, a free blockchain explorer. It needs a free key:</p>
+  <ol><li>Open <a href="https://dev.blockscout.com" target="_blank" rel="noopener">dev.blockscout.com</a> and sign up (email, Google or GitHub; no card).</li>
+  <li>Open <b>Keys</b> and click <b>Create API Key</b>. It starts with <code>proapi_</code>.</li>
+  <li>Copy it and paste it below. It is kept on this computer only, never in backups.</li></ol>`;
+function askBlockscoutKey(then) {
+  modal("Add your Blockscout API key", `${BLOCKSCOUT_HELP}<label>API key</label><input name="key" required autocomplete="off" placeholder="proapi_…" />`, {
+    okText: "Save key",
+    onOk: async (f) => {
+      await api("PUT", "/api/keys", { blockscout: f.get("key").trim() });
+      toast("Key saved");
+      if (then) setTimeout(then, 0);
+    },
+  });
+}
+async function importHistory(w, btn) {
+  const k = await api("GET", "/api/keys");
+  if (!k.blockscout.set) return askBlockscoutKey(() => importHistory(w, btn));
+  btn.disabled = true;
+  btn.textContent = "Importing… (can take a minute)";
+  try {
+    const r = await api("POST", `/api/wallets/${w.id}/history`);
+    await refresh();
+    const notes = [
+      r.alreadyThere ? `${plural(r.alreadyThere, "transaction")} already in your books were skipped.` : "",
+      r.skippedTokens ? `${plural(r.skippedTokens, "token transfer")} with unusual token names (often spam) were left out.` : "",
+      r.truncated ? "This wallet has more history than one import reads (5,000 of each kind). Run it again later or import the rest as CSV." : "",
+    ].filter(Boolean);
+    modal(`Imported ${plural(r.imported, "transaction")}`, `<p>Read ${plural(r.read.transactions, "transaction")} and ${plural(r.read.tokenTransfers, "token transfer")} for <b>${esc(w.name)}</b> on ${esc(w.network)}.</p>
+      ${notes.map((n) => `<p class="tm">${esc(n)}</p>`).join("")}
+      <p class="tm">Not read: NFTs, and coins sent to you by a contract (internal transfers). Next: Get prices, then review the new transactions.</p>`, {
+      cancelText: "Close", okText: "View transactions",
+      onOk: () => ((S.tx.wallet = w.name), (S.tx.tab = "all"), go("transactions")),
+    });
+  } catch (e) {
+    if (/API key/.test(e.message) && /refused/.test(e.message)) askBlockscoutKey(() => importHistory(w, btn));
+    else toast(e.message);
+    btn.disabled = false;
+    btn.textContent = "Import history";
+  }
+}
+
 // ---------- Live balances (shared by Wallets and Reconciliation) ----------
 async function refreshBalances(btn) {
   btn.disabled = true;
@@ -1306,6 +1349,8 @@ async function renderSettings(ct) {
     </div><div>
       <div class="card"><h3>Appearance</h3><select id="st-theme">${[["system", "Match my system"], ["light", "Light"], ["dark", "Dark"]].map(([v, n]) => `<option value="${v}" ${theme === v ? "selected" : ""}>${n}</option>`).join("")}</select>
         <p class="tm" style="font-size:12px">Saved in this browser only; it doesn't change your books.</p></div>
+      <div class="card"><h3>API keys</h3><div class="sub">Used only when you press Import history on an EVM wallet. Kept on this computer, never in backups.</div>
+        <div id="st-keys" class="tm">…</div></div>
       ${S.user ? `<div class="card"><h3>Sign-in</h3><div class="sub">Signed in as <b>${esc(S.user)}</b></div><button class="bt bt-g" id="st-pw">Change password</button></div>` : ""}
       <div class="card"><h3>Labels (${d.labels.length})</h3><div class="sub">Set on a transaction to change how it's treated</div>
         ${d.labels.map((l) => `<div style="display:flex;gap:10px;padding:4px 0"><span class="chip pink" style="min-width:120px;text-align:center">${esc(l)}</span><span class="tm" style="font-size:12.5px">${esc(LABEL_HELP[l] || "")}</span></div>`).join("")}</div>
@@ -1313,6 +1358,14 @@ async function renderSettings(ct) {
         <div style="margin-top:8px"><a href="#contacts">Manage contacts →</a></div></div>
       <div class="card"><h3>Data Summary</h3><div class="status-list">${Object.entries(d.counts).map(([k, v]) => `<div><span>${esc({ wallets: "Connections", transactions: "Transactions", contacts: "Contacts", accounts: "GL accounts", prices: "Recorded prices", extBalances: "External balances", audit: "Audit entries", snapshots: "Snapshots" }[k] || k)}</span><span class="tm">${v.toLocaleString()}</span></div>`).join("")}</div></div>
     </div></div>`;
+  api("GET", "/api/keys").then((k) => {
+    const el = $("#st-keys");
+    el.innerHTML = k.blockscout.set
+      ? `Blockscout: <b>set</b> (ends …${esc(k.blockscout.ends)}) <button class="bt bt-g bt-sm" id="st-key-ch">Change</button> <button class="bt bt-g bt-sm" id="st-key-rm">Remove</button>`
+      : `Blockscout: not set <button class="bt bt-g bt-sm" id="st-key-ch">Add key</button>`;
+    $("#st-key-ch").onclick = () => askBlockscoutKey(() => refresh());
+    if ($("#st-key-rm")) $("#st-key-rm").onclick = async () => { await api("PUT", "/api/keys", { blockscout: null }); toast("Key removed"); refresh(); };
+  }).catch(() => {});
   if ($("#st-pw")) $("#st-pw").onclick = () => modal("Change password", `<label>Current password</label><input name="current" type="password" required autocomplete="current-password" />
       <label>New password (at least 8 characters)</label><input name="next" type="password" required minlength="8" autocomplete="new-password" />
       <label>New password again</label><input name="again" type="password" required autocomplete="new-password" />`, {
@@ -1344,7 +1397,7 @@ const HELP = [
   ["Getting started", [
     ["Your first time", `<ol>
       <li>Open <a href="#wallets">Wallet/Bank Connection</a> and add each wallet, exchange account and bank account (+ Add Connection).</li>
-      <li>Open <a href="#transactions">Transactions</a> and import your transactions CSV (More Actions → Import transactions CSV). The columns are listed under "CSV files" below.</li>
+      <li>For an Ethereum-type (EVM) wallet, press <b>Import history</b> on its card. For others, open <a href="#transactions">Transactions</a> and import your transactions CSV (More Actions → Import transactions CSV). The columns are listed under "CSV files" below.</li>
       <li>Fix what the "Left to close" strip at the top shows: prices needed, transactions to categorise, transactions to review.</li>
       <li>Check the <a href="#dashboard">Dashboard</a>, then the <a href="#reports">Reports</a> and the <a href="#tax">Tax Engine</a>.</li>
       <li>Record a balance from a statement or explorer and run <a href="#reconciliation">Reconciliation</a>.</li>
@@ -1356,7 +1409,7 @@ const HELP = [
   ["The pages", [
     ["Overview and Manage", `<ul>
       <li><b>Dashboard:</b> portfolio value, realized P&L, transactions, fees, holdings by asset or wallet, tax summary, system status.</li>
-      <li><b>Wallet/Bank Connection:</b> your wallets and accounts. "Check on-chain" reads a wallet's real balance (Bitcoin, Stellar, Ethereum-type networks) when it has an address.</li>
+      <li><b>Wallet/Bank Connection:</b> your wallets and accounts. "Check on-chain" reads a wallet's real balance (Bitcoin, Stellar, Ethereum-type networks, including main tokens) when it has an address. "Import history" brings in an EVM wallet's transactions.</li>
       <li><b>Transactions:</b> every transaction, with tabs, search and filters. Click a row for details; tick rows to categorise, set a contact or label, or delete many at once.</li>
       <li><b>Contacts</b> and <b>Categories</b> (your chart of accounts).</li></ul>`],
     ["Reports and Accounting", `<ul>
@@ -1379,6 +1432,11 @@ const HELP = [
     ["DeFi positions CSV", `<p>Download the template on <a href="#defi">DeFi Positions</a>. Columns: <code>Wallet, Protocol, Market, Kind, Asset, Quantity, As Of, Source, Evidence</code>. Kind is one of supplied, collateral, borrowed, lp, staked, reward, none.</p>`],
   ]],
   ["Questions", [
+    ["Import an Ethereum (EVM) wallet's history", `<p>Works for Ethereum, Base, Arbitrum One, Optimism, Polygon PoS, BNB Smart Chain and Avalanche C-Chain.</p>
+      <ol><li>Add the wallet on <a href="#wallets">Wallet/Bank Connection</a> with its network and public address (starts with 0x).</li>
+      <li>Press <b>Import history</b> on its card. The first time, it asks for a free Blockscout API key and shows how to get one.</li>
+      <li>Then press <b>Get prices</b> on Prices and review the new transactions.</li></ol>
+      <p>It reads coin transactions and token transfers (ERC-20). NFTs and coins sent by a contract are not read. Running it again only adds what's new. <b>Check on-chain</b> needs no key: it reads the coin and the main tokens (USDC, USDT, DAI, WETH, WBTC where they exist).</p>`],
     ["Why does a transaction say \"price needed\"?", `<p>Its value in dollars isn't known. Press "Get prices" on <a href="#prices">Prices</a>, import a prices CSV, or type the value on the transaction.</p>`],
     ["Where are my books saved?", `<p>In the file <code>data\\books.json</code> inside the crypto-ledger folder, saved after every change. It is never uploaded to GitHub. Keep a copy with Database → Download backup.</p>`],
     ["Forgot my password", `<p>The password can't be read back. To make a new sign-in (your books are kept):</p>
@@ -1389,7 +1447,7 @@ const HELP = [
     ["How do I get the newest version?", `<p>Stop the app (Ctrl+C), then in PowerShell run these one at a time:</p>
       <pre>cd $HOME\\Documents\\crypto-ledger</pre><pre>git checkout main</pre><pre>git pull</pre><pre>pnpm install</pre><pre>pnpm api</pre>
       <p>Then open http://localhost:3000.</p>`],
-    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Check on-chain" and "Refresh balances" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com), and only when you press them. They receive the asset names or the wallet address, nothing else.</p>`],
+    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Check on-chain", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Blockscout), and only when you press them. They receive the asset names or the wallet address (and your Blockscout key), nothing else.</p>`],
     ["I made a mistake. Can I undo it?", `<p>Edit or delete the transaction; the Audit Trail keeps a record. After a restore, Database → Undo restore puts the books back. Keeping regular backups is the safest way.</p>`],
   ]],
 ];
