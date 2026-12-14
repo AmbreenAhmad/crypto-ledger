@@ -98,14 +98,14 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     evmNetworks: Object.keys(EVM_RPC),
   }));
 
-  // ---------------- EVM history (Blockscout, needs a free API key) ----------------
-  app.get("/api/keys", async () => ({ blockscout: keys.masked("blockscout") }));
+  // ---------------- EVM history (Etherscan API V2, needs a free API key) ----------------
+  app.get("/api/keys", async () => ({ etherscan: keys.masked("etherscan") }));
   app.put("/api/keys", async (req) => {
-    const b = z.object({ blockscout: z.union([z.null(), z.string().trim().regex(/^[A-Za-z0-9_-]{8,200}$/, "That doesn't look like an API key")]) }).parse(req.body);
-    keys.set("blockscout", b.blockscout);
-    store.audit("update", "api key", b.blockscout ? "Saved the Blockscout API key" : "Removed the Blockscout API key");
+    const b = z.object({ etherscan: z.union([z.null(), z.string().trim().regex(/^[A-Za-z0-9]{20,64}$/, "That doesn't look like an API key")]) }).parse(req.body);
+    keys.set("etherscan", b.etherscan);
+    store.audit("update", "api key", b.etherscan ? "Saved the Etherscan API key" : "Removed the Etherscan API key");
     store.save();
-    return { blockscout: keys.masked("blockscout") };
+    return { etherscan: keys.masked("etherscan") };
   });
   app.post<{ Params: { id: string } }>("/api/wallets/:id/history", async (req) => {
     const w = B().wallets.find((x) => x.id === req.params.id);
@@ -113,8 +113,8 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     if (!(w.network in EVM_RPC)) throw new HttpError(400, `Importing history works for EVM networks (${Object.keys(EVM_RPC).join(", ")})`);
     const ok = readable(w.network, w.address);
     if (!ok.ok) throw new HttpError(400, ok.why);
-    const key = keys.get("blockscout");
-    if (!key) throw new HttpError(400, "Add your free Blockscout API key first (Settings → API keys)");
+    const key = keys.get("etherscan");
+    if (!key) throw new HttpError(400, "Add your free Etherscan API key first (Settings → API keys)");
     const h = await evmHistory(f, w.network, w.address, key, opts);
     // Skip what is already in this wallet's books (same transaction hash), so it can be run again.
     const have = new Set(B().transactions.filter((t) => t.wallet === w.name && t.txHash).map((t) => t.txHash!.toLowerCase()));
@@ -122,7 +122,7 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     const batch = newId();
     const now = new Date().toISOString();
     for (const t of fresh) B().transactions.push({ ...t, wallet: w.name, id: newId(), source: "chain", batch, createdAt: now, updatedAt: now });
-    if (fresh.length) store.audit("import", "transaction", `Imported ${fresh.length} transactions for ${w.name} from ${w.network} (Blockscout)`);
+    if (fresh.length) store.audit("import", "transaction", `Imported ${fresh.length} transactions for ${w.name} from ${w.network} (Etherscan)`);
     return done({ imported: fresh.length, alreadyThere: h.transactions.length - fresh.length, read: h.read, truncated: h.truncated, skippedTokens: h.skippedTokens });
   });
 
@@ -301,7 +301,7 @@ function integrationsPreview(b: Books) {
     ["GET/POST", "/api/recon, /api/recon/balances, /api/recon/run", "Reconciliation"],
     ["GET/POST/DELETE", "/api/prices, /api/prices/fetch", "Prices; fetch daily closes"],
     ["POST", "/api/wallets/{id}/check, /api/wallets/refresh", "Read balances from the networks"],
-    ["POST", "/api/wallets/{id}/history", "Import an EVM wallet's transaction history (Blockscout)"],
+    ["POST", "/api/wallets/{id}/history", "Import an EVM wallet's transaction history (Etherscan)"],
     ["GET/PUT", "/api/keys", "API keys (only whether one is set is shown)"],
     ["GET/POST/DELETE", "/api/defi, /api/defi/import", "DeFi positions"],
     ["GET/POST", "/api/audit, /api/snapshots", "Audit trail and snapshots"],

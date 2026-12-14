@@ -68,10 +68,11 @@ Every page shows the "Left to close" strip: prices needed, transactions to categ
   (Horizon, all assets) and EVM wallets (Ethereum, Base, Arbitrum One, Optimism, Polygon PoS, BNB
   Smart Chain, Avalanche C-Chain via publicnode.com: the coin plus the main tokens such as USDC, USDT,
   DAI, WETH, WBTC, with decimals read from each contract) and compare it with the books.
-  **Import history** (EVM wallets) brings in the wallet's coin transactions and ERC-20 token
-  transfers from Blockscout's API, which needs a free key from https://dev.blockscout.com (entered
-  once, kept in `data/keys.json`, never in backups). Running it again only adds new transactions.
-  NFTs and internal (contract-to-wallet) coin transfers are not read.
+  **Import history** (EVM wallets) brings in the wallet's coin transactions, internal (contract-to-
+  wallet) coin transfers and ERC-20 token transfers from Etherscan's API V2, with one free key from
+  https://etherscan.io/apidashboard (entered once, kept in `data/keys.json`, never in backups).
+  Running it again only adds new transactions. NFTs are not read. Etherscan's free plan doesn't
+  cover every network (for example Base, BNB Smart Chain and Avalanche); the app says so.
 - **Transactions:** search, tabs (All, Uncategorized, Categorized, Price needed, To review), token and
   wallet filters, running balance, price and value per row; click a row for details; tick rows for
   bulk Actions (categorize, set contact or label, delete). More Actions: import transactions or
@@ -111,7 +112,7 @@ Every page shows the "Left to close" strip: prices needed, transactions to categ
 - If `data/books.json` fails its checks when the app starts, the app stops and leaves the file
   untouched rather than loading part of it.
 - Live data is only fetched when you press a button, from the computer the app runs on; the
-  public APIs used need no key, except Import history (a free Blockscout key). Other networks: import history as CSV.
+  public APIs used need no key, except Import history (a free Etherscan key). Other networks: import history as CSV.
 
 Your books are saved to `data/books.json` in this folder after every change, so they are still
 there after a restart. That folder is never committed to git. Set `DATA_FILE` to keep them elsewhere.

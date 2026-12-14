@@ -1119,15 +1119,16 @@ async function renderPrices(ct) {
 }
 
 // ---------- EVM history ----------
-const BLOCKSCOUT_HELP = `<p>Reading a wallet's full history uses Blockscout, a free blockchain explorer. It needs a free key:</p>
-  <ol><li>Open <a href="https://dev.blockscout.com" target="_blank" rel="noopener">dev.blockscout.com</a> and sign up (email, Google or GitHub; no card).</li>
-  <li>Open <b>Keys</b> and click <b>Create API Key</b>. It starts with <code>proapi_</code>.</li>
-  <li>Copy it and paste it below. It is kept on this computer only, never in backups.</li></ol>`;
-function askBlockscoutKey(then) {
-  modal("Add your Blockscout API key", `${BLOCKSCOUT_HELP}<label>API key</label><input name="key" required autocomplete="off" placeholder="proapi_…" />`, {
+const ETHERSCAN_HELP = `<p>Reading a wallet's full history uses Etherscan's API. It needs a free key:</p>
+  <ol><li>Open <a href="https://etherscan.io/register" target="_blank" rel="noopener">etherscan.io/register</a> and make a free account (or sign in).</li>
+  <li>Go to <a href="https://etherscan.io/apidashboard" target="_blank" rel="noopener">API Dashboard</a> and click <b>Add</b> to create an API key.</li>
+  <li>Copy the key (34 letters and numbers) and paste it below. It is kept on this computer only, never in backups.</li></ol>
+  <p class="tm" style="font-size:12px">One key works for every network. Etherscan's free plan covers Ethereum, Arbitrum One, Optimism and Polygon among others; some networks (for example Base, BNB Smart Chain, Avalanche) need a paid plan.</p>`;
+function askEtherscanKey(then) {
+  modal("Add your Etherscan API key", `${ETHERSCAN_HELP}<label>API key</label><input name="key" required autocomplete="off" placeholder="e.g. ABCD1234…" />`, {
     okText: "Save key",
     onOk: async (f) => {
-      await api("PUT", "/api/keys", { blockscout: f.get("key").trim() });
+      await api("PUT", "/api/keys", { etherscan: f.get("key").trim() });
       toast("Key saved");
       if (then) setTimeout(then, 0);
     },
@@ -1135,7 +1136,7 @@ function askBlockscoutKey(then) {
 }
 async function importHistory(w, btn) {
   const k = await api("GET", "/api/keys");
-  if (!k.blockscout.set) return askBlockscoutKey(() => importHistory(w, btn));
+  if (!k.etherscan.set) return askEtherscanKey(() => importHistory(w, btn));
   btn.disabled = true;
   btn.textContent = "Importing… (can take a minute)";
   try {
@@ -1144,16 +1145,16 @@ async function importHistory(w, btn) {
     const notes = [
       r.alreadyThere ? `${plural(r.alreadyThere, "transaction")} already in your books were skipped.` : "",
       r.skippedTokens ? `${plural(r.skippedTokens, "token transfer")} with unusual token names (often spam) were left out.` : "",
-      r.truncated ? "This wallet has more history than one import reads (5,000 of each kind). Run it again later or import the rest as CSV." : "",
+      r.truncated ? "This wallet has more history than one import reads (10,000 of each kind). Run it again later or import the rest as CSV." : "",
     ].filter(Boolean);
-    modal(`Imported ${plural(r.imported, "transaction")}`, `<p>Read ${plural(r.read.transactions, "transaction")} and ${plural(r.read.tokenTransfers, "token transfer")} for <b>${esc(w.name)}</b> on ${esc(w.network)}.</p>
+    modal(`Imported ${plural(r.imported, "transaction")}`, `<p>Read ${plural(r.read.transactions, "transaction")}, ${plural(r.read.internal, "internal transfer")} and ${plural(r.read.tokenTransfers, "token transfer")} for <b>${esc(w.name)}</b> on ${esc(w.network)} from Etherscan.</p>
       ${notes.map((n) => `<p class="tm">${esc(n)}</p>`).join("")}
-      <p class="tm">Not read: NFTs, and coins sent to you by a contract (internal transfers). Next: Get prices, then review the new transactions.</p>`, {
+      <p class="tm">Not read: NFTs. Next: Get prices, then review the new transactions.</p>`, {
       cancelText: "Close", okText: "View transactions",
       onOk: () => ((S.tx.wallet = w.name), (S.tx.tab = "all"), go("transactions")),
     });
   } catch (e) {
-    if (/API key/.test(e.message) && /refused/.test(e.message)) askBlockscoutKey(() => importHistory(w, btn));
+    if (/API key/.test(e.message) && /refused/.test(e.message)) askEtherscanKey(() => importHistory(w, btn));
     else toast(e.message);
     btn.disabled = false;
     btn.textContent = "Import history";
@@ -1365,11 +1366,11 @@ async function renderSettings(ct) {
     </div></div>`;
   api("GET", "/api/keys").then((k) => {
     const el = $("#st-keys");
-    el.innerHTML = k.blockscout.set
-      ? `Blockscout: <b>set</b> (ends …${esc(k.blockscout.ends)}) <button class="bt bt-g bt-sm" id="st-key-ch">Change</button> <button class="bt bt-g bt-sm" id="st-key-rm">Remove</button>`
-      : `Blockscout: not set <button class="bt bt-g bt-sm" id="st-key-ch">Add key</button>`;
-    $("#st-key-ch").onclick = () => askBlockscoutKey(() => refresh());
-    if ($("#st-key-rm")) $("#st-key-rm").onclick = async () => { await api("PUT", "/api/keys", { blockscout: null }); toast("Key removed"); refresh(); };
+    el.innerHTML = k.etherscan.set
+      ? `Etherscan: <b>set</b> (ends …${esc(k.etherscan.ends)}) <button class="bt bt-g bt-sm" id="st-key-ch">Change</button> <button class="bt bt-g bt-sm" id="st-key-rm">Remove</button>`
+      : `Etherscan: not set <button class="bt bt-g bt-sm" id="st-key-ch">Add key</button>`;
+    $("#st-key-ch").onclick = () => askEtherscanKey(() => refresh());
+    if ($("#st-key-rm")) $("#st-key-rm").onclick = async () => { await api("PUT", "/api/keys", { etherscan: null }); toast("Key removed"); refresh(); };
   }).catch(() => {});
   if ($("#st-pw")) $("#st-pw").onclick = () => modal("Change password", `<label>Current password</label><input name="current" type="password" required autocomplete="current-password" />
       <label>New password (at least 8 characters)</label><input name="next" type="password" required minlength="8" autocomplete="new-password" />
@@ -1439,9 +1440,9 @@ const HELP = [
   ["Questions", [
     ["Import an Ethereum (EVM) wallet's history", `<p>Works for Ethereum, Base, Arbitrum One, Optimism, Polygon PoS, BNB Smart Chain and Avalanche C-Chain.</p>
       <ol><li>Add the wallet on <a href="#wallets">Wallet/Bank Connection</a> with its network and public address (starts with 0x).</li>
-      <li>Press <b>Import history</b> on its card. The first time, it asks for a free Blockscout API key and shows how to get one.</li>
+      <li>Press <b>Import history</b> on its card. The first time, it asks for a free Etherscan API key and shows how to get one.</li>
       <li>Then press <b>Get prices</b> on Prices and review the new transactions.</li></ol>
-      <p>It reads coin transactions and token transfers (ERC-20). NFTs and coins sent by a contract are not read. Running it again only adds what's new. <b>Check on-chain</b> needs no key: it reads the coin and the main tokens (USDC, USDT, DAI, WETH, WBTC where they exist).</p>`],
+      <p>It reads coin transactions, coins sent by contracts (internal transfers) and token transfers (ERC-20). NFTs are not read. Etherscan's free plan doesn't cover every network (for example Base, BNB Smart Chain and Avalanche need a paid plan); for those, import a CSV. Running it again only adds what's new. <b>Check on-chain</b> needs no key: it reads the coin and the main tokens (USDC, USDT, DAI, WETH, WBTC where they exist).</p>`],
     ["Why does a transaction say \"price needed\"?", `<p>Its value in dollars isn't known. Press "Get prices" on <a href="#prices">Prices</a>, import a prices CSV, or type the value on the transaction.</p>`],
     ["Where are my books saved?", `<p>In the file <code>data\\books.json</code> inside the crypto-ledger folder, saved after every change. It is never uploaded to GitHub. Keep a copy with Database → Download backup.</p>`],
     ["Forgot my password", `<p>The password can't be read back. To make a new sign-in (your books are kept):</p>
@@ -1452,7 +1453,7 @@ const HELP = [
     ["How do I get the newest version?", `<p>Stop the app (Ctrl+C), then in PowerShell run these one at a time:</p>
       <pre>cd $HOME\\Documents\\crypto-ledger</pre><pre>git checkout main</pre><pre>git pull</pre><pre>pnpm install</pre><pre>pnpm api</pre>
       <p>Then open http://localhost:3000.</p>`],
-    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Check on-chain", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Blockscout), and only when you press them. They receive the asset names or the wallet address (and your Blockscout key), nothing else.</p>`],
+    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Check on-chain", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Etherscan), and only when you press them. They receive the asset names or the wallet address (and your Etherscan key), nothing else.</p>`],
     ["I made a mistake. Can I undo it?", `<p>Edit or delete the transaction; the Audit Trail keeps a record. After a restore, Database → Undo restore puts the books back. Keeping regular backups is the safest way.</p>`],
   ]],
 ];
