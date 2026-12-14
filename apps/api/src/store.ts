@@ -170,6 +170,8 @@ export interface Settings {
   priceStaleDays: number;
   /** Reconciliation: a difference up to this many units counts as matched. */
   reconTolerance: string;
+  /** Where "Get prices" fetches daily prices from. */
+  priceSource: "coinbase" | "coinmarketcap";
 }
 export interface Books {
   version: 1;
@@ -220,6 +222,7 @@ const DEFAULT_SETTINGS = (): Settings => ({
   priceMatchDays: 1,
   priceStaleDays: 30,
   reconTolerance: "0.00000001",
+  priceSource: "coinbase",
 });
 
 export const SettingsInput = z.object({
@@ -229,6 +232,7 @@ export const SettingsInput = z.object({
   priceMatchDays: z.number().int().min(0).max(7),
   priceStaleDays: z.number().int().min(1).max(3650),
   reconTolerance: decimalString,
+  priceSource: z.enum(["coinbase", "coinmarketcap"]).optional(),
 });
 
 export const ExternalBalanceInput = z.object({

@@ -95,7 +95,9 @@ Every page shows the "Left to close" strip: prices needed, transactions to categ
 - **Prices:** a card per token (recorded, stale or missing), price history, the recorded prices
   table; record, edit, remove, import CSV, and download the missing prices as a CSV to fill in.
   **Get prices** fills every day a transaction needs a price (plus yesterday's close for what you
-  hold) with Coinbase Exchange daily USD closes; days it can't get are listed, never guessed.
+  hold) from the source you pick: Coinbase Exchange daily USD closes (no key), or CoinMarketCap
+  daily quotes (free key from https://pro.coinmarketcap.com, kept in `data/keys.json`; the free
+  plan has about the last 12 months). Days it can't get are listed, never guessed.
 - **DeFi Positions:** import snapshots from a CSV template (Wallet, Protocol, Market, Kind, Asset,
   Quantity, As Of, Source, Evidence; kinds supplied, collateral, borrowed, lp, staked, reward,
   none). Tiles (Assets in DeFi, Borrowed, Net position, Unclaimed rewards, Protocols), one block
