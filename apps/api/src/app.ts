@@ -21,7 +21,6 @@ import {
 import { parseGenericCsv, parsePricesCsv } from "@cryptoledger/importers";
 import { registerAdminRoutes } from "./routes-admin.js";
 import { Auth, registerAuth } from "./auth.js";
-import { registerHomeRoutes } from "./routes-home.js";
 import { registerLiveRoutes } from "./routes-live.js";
 import { registerBookRoutes } from "./routes.js";
 import type { Fetch } from "./live.js";
@@ -116,7 +115,6 @@ export function buildApp(opts: AppOptions = {}): FastifyInstance {
   });
   registerAdminRoutes(app, store);
   registerLiveRoutes(app, store, opts.fetch ?? fetch);
-  registerHomeRoutes(app, store);
 
   app.post("/transactions/import", async (req, reply) => {
     const { wallet } = z.object({ wallet: z.string().optional() }).parse(req.query);

@@ -20,7 +20,7 @@ describe("Sign-in", () => {
       expect(r.statusCode).toBe(302);
       expect(r.headers.location).toBe("/signin");
     }
-    for (const [method, url] of [["GET", "/api/state"], ["GET", "/api/home"], ["POST", "/api/sample"], ["GET", "/reports/summary"], ["GET", "/app.js"]] as const)
+    for (const [method, url] of [["GET", "/api/state"], ["POST", "/api/sample"], ["GET", "/reports/summary"], ["GET", "/app.js"]] as const)
       expect((await app.inject({ method, url })).statusCode).toBe(401);
     expect((await app.inject({ url: "/signin" })).statusCode).toBe(200);
     expect((await app.inject({ url: "/api/auth/status" })).json()).toEqual({ setup: true, user: null });
@@ -40,7 +40,7 @@ describe("Sign-in", () => {
     expect((await app.inject({ method: "POST", url: "/api/auth/setup", payload: { name: "Someone", password: "another one" } })).statusCode).toBe(409);
 
     // Signed in: pages and data open, and the audit trail names the person.
-    expect((await app.inject({ url: "/", headers: { cookie } })).body).toContain("Crypto accounting");
+    expect((await app.inject({ url: "/", headers: { cookie } })).body).toContain("How it helps our customers");
     expect((await app.inject({ url: "/app", headers: { cookie } })).body).toContain("Digital Asset Subledger");
     await app.inject({ method: "POST", url: "/api/sample", headers: { cookie } });
     const audit = (await app.inject({ url: "/api/audit", headers: { cookie } })).json();
@@ -79,23 +79,5 @@ describe("Sign-in", () => {
     expect((await app.inject({ url: "/api/state", headers: { cookie: b } })).statusCode).toBe(401);
     expect((await app.inject({ url: "/api/state", headers: { cookie: cookieOf(changed) } })).statusCode).toBe(200);
     expect((await app.inject({ method: "POST", url: "/api/auth/signin", payload: { name: "Ambreen", password: "new password" } })).statusCode).toBe(200);
-  });
-});
-
-describe("Home page data", () => {
-  it("shows the previous home page's figures from the saved books", async () => {
-    const app = buildApp();
-    expect((await app.inject({ url: "/api/home" })).json().counts.transactions).toBe(0);
-    await app.inject({ method: "POST", url: "/api/sample" });
-    const h = (await app.inject({ url: "/api/home" })).json();
-    expect(h.counts).toMatchObject({ transactions: expect.any(Number), wallets: 2 });
-    expect(h.counts.transactions).toBeGreaterThan(5);
-    expect(Number(h.realized.total)).toBe(Number(h.realized.shortTerm.gain) + Number(h.realized.longTerm.gain));
-    // Valued at the latest recorded price (2024-12-31), even though it is older than today.
-    expect(h.holdings.find((x: { asset: string }) => x.asset === "BTC").marketValue).toBe("10220.7");
-    const csv = await app.inject({ url: "/api/home/disposals.csv?to=2024-12-31" });
-    expect(csv.headers["content-type"]).toContain("text/csv");
-    expect(csv.body.split("\n").length).toBeGreaterThan(1);
-    expect((await app.inject({ url: "/api/home/nope.csv" })).statusCode).toBe(404);
   });
 });

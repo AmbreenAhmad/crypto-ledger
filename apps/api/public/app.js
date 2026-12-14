@@ -1349,8 +1349,8 @@ const HELP = [
       <li>Check the <a href="#dashboard">Dashboard</a>, then the <a href="#reports">Reports</a> and the <a href="#tax">Tax Engine</a>.</li>
       <li>Record a balance from a statement or explorer and run <a href="#reconciliation">Reconciliation</a>.</li>
       <li>Download a backup from <a href="#database">Database</a> now and then.</li></ol>
-      <p>Just looking around? Load the sample data from Transactions → More Actions, or from Home.</p>`],
-    ["The Home page and signing in", `<p>Home (the first page after signing in) shows the totals from your books: short- and long-term gains, total realized, crypto income, holdings, warnings and the five CSV reports. Pick From and To dates and press Calculate to see one period.</p>
+      <p>Just looking around? Load the sample data from Transactions → More Actions.</p>`],
+    ["The Home page and signing in", `<p>Home (the first page after signing in) introduces Crypto Ledger: why it exists, how it helps, how it works, and links to every page. Your figures are on the <a href="#dashboard">Dashboard</a> and in <a href="#reports">Reports</a>.</p>
       <p>Signing in protects your books on this computer. Sign out with the button at the top right. The app also signs everyone out when it is restarted.</p>`],
   ]],
   ["The pages", [
