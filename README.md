@@ -49,9 +49,9 @@ every visit starts at the sign-in page. Only a salted scrypt hash of the passwor
 `data/users.json` (never committed). Sessions end after 12 hours or when the app restarts. Forgot the
 password? Stop the app, rename `data/users.json`, start again and create a new sign-in; your books are kept.
 
-After signing in you land on **Home**, in the look of the earlier home page: the totals from your
-books (short- and long-term gain, total realized, crypto income), holdings, warnings, the five CSV
-reports, From/To dates, and links to every page. The full app is at http://localhost:3000/app.
+After signing in you land on **Home**: the name, why Crypto Ledger exists, how it helps
+customers, how it works in four steps, and links to every page. Your figures are on the Dashboard.
+The full app is at http://localhost:3000/app.
 **Help** (last in the menu) explains getting started, every page, the CSV files and common questions.
 
 The app has a left-hand menu with the same groups and pages as Tally:

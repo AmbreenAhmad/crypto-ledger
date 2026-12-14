@@ -3,19 +3,41 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Crypto Ledger</title>
+<title>Crypto Ledger · Digital Asset Subledger</title>
 <link rel="stylesheet" href="/theme.css" />
 <style>
   header nav .who { color: var(--muted); margin-left: 18px; font-size: 14px; }
   header nav button.link { background: none; border: 0; box-shadow: none; padding: 0 0 0 14px; color: var(--pink-300); font: inherit; cursor: pointer; }
   header nav button.link::after { display: none; }
-  .books { display: flex; flex-wrap: wrap; gap: 10px 28px; color: var(--muted); margin-bottom: 14px; }
-  .books b { color: var(--text); }
+  .hero { padding-top: 12px; }
+  .hero .name { font-size: clamp(44px, 8vw, 76px); font-weight: 800; letter-spacing: -1.5px; line-height: 1.05; margin: 0 0 6px; }
+  .hero .name span { background: linear-gradient(90deg, var(--pink-300), var(--pink-500), var(--pink-100), var(--pink-300)); background-size: 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 8s linear infinite; }
+  .hero .kicker { color: var(--pink-300); letter-spacing: .14em; text-transform: uppercase; font-size: 13px; font-weight: 600; margin-bottom: 14px; }
+  .hero .welcome { color: var(--muted); font-size: 15px; margin: 0 0 10px; }
+  .hero h1 { font-size: clamp(22px, 3vw, 30px); font-weight: 600; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; }
+  .cta a { text-decoration: none; }
+  section.block { margin-top: 64px; }
+  .block > h2 { margin-bottom: 6px; }
+  .block > .lead { color: var(--muted); max-width: 720px; margin: 0 0 22px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .cards .card h3 { margin: 10px 0 6px; font-size: 17px; }
+  .cards .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .ico { width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; font-size: 19px; background: rgba(255, 105, 180, .12); border: 1px solid var(--border); }
+  .steps { counter-reset: s; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+  .steps .card { position: relative; padding-top: 52px; }
+  .steps .card::before { counter-increment: s; content: counter(s); position: absolute; top: 18px; left: 22px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; background: var(--pink-500); color: var(--black); }
+  .steps h3 { margin: 0 0 6px; font-size: 16px; }
+  .steps p { margin: 0; color: var(--muted); font-size: 14.5px; }
+  .who-for { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .who-for ul { margin: 8px 0 0 18px; padding: 0; color: var(--muted); }
+  .who-for li { margin: 6px 0; }
   .pages { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
   .pages .card h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   .pages a { display: block; padding: 4px 0; color: var(--pink-300); text-decoration: none; }
   .pages a:hover { color: var(--pink-100); }
-  a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+  .trust { display: flex; gap: 18px; align-items: flex-start; }
+  .trust p { margin: 0; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -26,141 +48,97 @@
 </header>
 <main>
   <section class="hero reveal">
-    <h1>Crypto accounting, <span>balanced to the cent.</span></h1>
-    <p>Import wallet and exchange transactions, track cost basis lots with FIFO, LIFO or HIFO, and get realized gains, income, holdings and a double-entry journal ready for your general ledger.</p>
+    <div class="kicker">Digital asset subledger</div>
+    <div class="name"><span>Crypto Ledger</span></div>
+    <p class="welcome" id="welcome"></p>
+    <h1>Crypto accounting, balanced to the cent.</h1>
+    <p>Crypto Ledger turns wallet, exchange and bank activity into books an accountant can sign off on: every transaction priced, every lot tracked, every gain and loss calculated, and a double-entry journal ready for your general ledger.</p>
+    <div class="cta">
+      <a href="/app#dashboard"><button>Open the Dashboard</button></a>
+      <a href="/app#transactions"><button class="ghost">Import transactions</button></a>
+      <a href="/app#help"><button class="ghost">How to use it</button></a>
+    </div>
   </section>
 
-  <section id="upload" class="card reveal d2">
-    <div class="books" id="books">Loading your books…</div>
-    <div class="grid controls">
-      <div><label for="from">From</label><input id="from" type="date" /></div>
-      <div><label for="to">To</label><input id="to" type="date" /></div>
+  <section class="block reveal d1">
+    <h2>Why Crypto Ledger</h2>
+    <p class="lead">Crypto moves across many wallets, exchanges and networks, and each one keeps its own records. Spreadsheets break down quickly: prices are missing, transfers look like sales, and cost basis gets lost. Crypto Ledger brings it all into one set of books that adds up.</p>
+    <div class="cards">
+      <div class="card"><div class="ico">🧾</div><h3>One place for everything</h3><p>Every wallet, exchange account and bank account in one ledger, with transfers between your own wallets matched so they aren't counted as sales.</p></div>
+      <div class="card"><div class="ico">⚖️</div><h3>Accurate to the cent</h3><p>Exact decimal maths, FIFO, LIFO or HIFO cost basis, and checks that every journal entry balances and every balance reconciles.</p></div>
+      <div class="card"><div class="ico">📅</div><h3>Tax-ready</h3><p>Short- and long-term gains by tax year, a Form 8949-style disposals list, open lots and income, ready to hand to a tax preparer.</p></div>
+      <div class="card"><div class="ico">🔒</div><h3>Private and auditable</h3><p>Your books stay on your own computer, behind a sign-in. Every change is recorded in a tamper-evident audit trail.</p></div>
     </div>
-    <div class="actions">
-      <button id="run"><span class="spinner"></span>Calculate</button>
-      <a class="btn" href="/app#transactions"><button class="ghost" tabindex="-1">Import or edit transactions</button></a>
-      <a class="btn" href="/app#dashboard"><button class="ghost" tabindex="-1">Open the full dashboard</button></a>
-      <button id="sample" class="ghost" style="display:none"><span class="spinner"></span>Try with sample data</button>
-    </div>
-    <div id="status" class="status"></div>
   </section>
 
-  <section id="results" class="hidden">
-    <div class="grid stats">
-      <div class="card stat"><div class="label">Short-term gain</div><div id="st" class="value">0</div></div>
-      <div class="card stat"><div class="label">Long-term gain</div><div id="lt" class="value">0</div></div>
-      <div class="card stat"><div class="label">Total realized</div><div id="total" class="value">0</div></div>
-      <div class="card stat"><div class="label">Crypto income</div><div id="income" class="value">0</div></div>
+  <section class="block reveal d1">
+    <h2>How it helps our customers</h2>
+    <p class="lead">Whether you manage your own holdings or keep the books for clients, Crypto Ledger saves the hours spent rebuilding history by hand and gives you figures you can stand behind.</p>
+    <div class="who-for">
+      <div class="card"><h3>Individuals and investors</h3><ul>
+        <li>See what you hold, what it cost and what it's worth today.</li>
+        <li>Know your realized gains before tax season, not after.</li>
+        <li>Keep records that answer "where did this come from?"</li></ul></div>
+      <div class="card"><h3>Businesses and finance teams</h3><ul>
+        <li>Month-end close with a "Left to close" checklist and snapshots.</li>
+        <li>Balance sheet, profit &amp; loss and trial balance for crypto.</li>
+        <li>Journal entries shaped for QuickBooks and NetSuite.</li></ul></div>
+      <div class="card"><h3>Accountants and auditors</h3><ul>
+        <li>Reconcile the books to statements, explorers and live wallet balances.</li>
+        <li>Every price has a source and date; every change has an audit entry.</li>
+        <li>CSV exports for every report, ready for working papers.</li></ul></div>
     </div>
-
-    <h2>Holdings</h2>
-    <div class="card"><table>
-      <thead><tr><th>Asset</th><th>Quantity</th><th>Cost basis</th><th>Market value</th><th>Unrealized</th></tr></thead>
-      <tbody id="holdings"></tbody>
-    </table></div>
-
-    <div id="warnings-wrap" class="hidden">
-      <h2>Warnings</h2>
-      <div class="card"><ul id="warnings" class="warn"></ul></div>
-    </div>
-
-    <h2>Download reports</h2>
-    <div class="card downloads" id="downloads"></div>
   </section>
 
-  <h2 class="reveal d3">All pages</h2>
-  <section class="pages reveal d3">
-    <div class="card"><h3>Overview</h3><a href="/app#dashboard">Dashboard</a></div>
-    <div class="card"><h3>Manage</h3><a href="/app#wallets">Wallet/Bank Connection</a><a href="/app#transactions">Transactions</a><a href="/app#contacts">Contacts</a><a href="/app#categories">Categories</a></div>
-    <div class="card"><h3>Reports</h3><a href="/app#reports">Reports</a></div>
-    <div class="card"><h3>Accounting</h3><a href="/app#tax">Tax Engine</a><a href="/app#journal">Journal Entries</a><a href="/app#reconciliation">Reconciliation</a></div>
-    <div class="card"><h3>Intelligence</h3><a href="/app#prices">Prices</a><a href="/app#defi">DeFi Positions</a></div>
-    <div class="card"><h3>Compliance</h3><a href="/app#audit">Audit Trail</a><a href="/app#integrations">Integrations</a><a href="/app#database">Database</a><a href="/app#settings">Settings</a></div>
-    <div class="card"><h3>Support</h3><a href="/app#help">Help</a></div>
+  <section class="block reveal d2">
+    <h2>How it works</h2>
+    <p class="lead">Four steps from raw activity to finished books.</p>
+    <div class="steps">
+      <div class="card"><h3>Connect</h3><p>Add each wallet, exchange and bank account. Add a public address to read live balances.</p></div>
+      <div class="card"><h3>Import</h3><p>Bring in transactions from a CSV. Files are checked in full, so nothing is half-imported.</p></div>
+      <div class="card"><h3>Review</h3><p>Fill missing prices, categorise and review what the "Left to close" strip flags.</p></div>
+      <div class="card"><h3>Report and close</h3><p>Reconcile, run the tax engine and reports, export, and take a month-end snapshot.</p></div>
+    </div>
+  </section>
+
+  <section class="block reveal d2">
+    <h2>What's inside</h2>
+    <p class="lead">Fifteen pages in six groups. Your figures live on the Dashboard and in Reports.</p>
+    <div class="pages">
+      <div class="card"><h3>Overview</h3><a href="/app#dashboard">Dashboard</a></div>
+      <div class="card"><h3>Manage</h3><a href="/app#wallets">Wallet/Bank Connection</a><a href="/app#transactions">Transactions</a><a href="/app#contacts">Contacts</a><a href="/app#categories">Categories</a></div>
+      <div class="card"><h3>Reports</h3><a href="/app#reports">Reports</a></div>
+      <div class="card"><h3>Accounting</h3><a href="/app#tax">Tax Engine</a><a href="/app#journal">Journal Entries</a><a href="/app#reconciliation">Reconciliation</a></div>
+      <div class="card"><h3>Intelligence</h3><a href="/app#prices">Prices</a><a href="/app#defi">DeFi Positions</a></div>
+      <div class="card"><h3>Compliance</h3><a href="/app#audit">Audit Trail</a><a href="/app#integrations">Integrations</a><a href="/app#database">Database</a><a href="/app#settings">Settings</a></div>
+      <div class="card"><h3>Support</h3><a href="/app#help">Help</a></div>
+    </div>
+  </section>
+
+  <section class="block reveal d3">
+    <div class="card trust"><div class="ico">🛡️</div><div><h3 style="margin:0 0 6px">Your data stays with you</h3>
+      <p>Crypto Ledger runs on your own computer. Nothing is uploaded. It only contacts public price and blockchain services when you press "Get prices" or "Check on-chain".</p></div></div>
   </section>
 </main>
-<footer class="reveal d3">Crypto Ledger subledger. Figures are in the base currency and calculated locally by your server.</footer>
+<footer>Crypto Ledger · Digital asset subledger.</footer>
 
 <script>
   // Old links such as /#prices now live under /app.
   if (location.hash.length > 1) location.replace("/app" + location.hash);
   const $ = (id) => document.getElementById(id);
-  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const fmt = (v) => (v === undefined || v === null ? "" : Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const signed = (el, v) => {
-    el.className = "value " + (Number(v) < 0 ? "neg" : "pos");
-    const target = Number(v), start = performance.now(), dur = 900;
-    if (reduced) return (el.textContent = fmt(target));
-    const tick = (t) => {
-      const k = Math.min(1, (t - start) / dur), e = 1 - Math.pow(1 - k, 3);
-      el.textContent = fmt(target * e);
-      if (k < 1) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  };
-  async function busy(btn, fn) {
-    btn.disabled = true; btn.classList.add("loading");
-    try { await fn(); } finally { btn.disabled = false; btn.classList.remove("loading"); }
-  }
-  const status = (msg) => ($("status").textContent = msg);
-  async function getJson(url, init) {
-    const r = await fetch(url, init);
-    const j = await r.json();
-    if (r.status === 401) { location.replace("/signin"); throw new Error("Please sign in again"); }
-    if (!r.ok) throw new Error(j.error || r.statusText);
-    return j;
-  }
-  function query() {
-    const q = new URLSearchParams();
-    if ($("from").value) q.set("from", $("from").value);
-    if ($("to").value) q.set("to", $("to").value);
-    return q.toString();
-  }
-
-  async function calculate(scroll) {
-    const s = await getJson("/api/home?" + query());
-    const c = s.counts;
-    $("books").innerHTML = `<span><b>${c.transactions.toLocaleString()}</b> transactions</span><span><b>${c.wallets}</b> wallets &amp; banks</span><span><b>${c.prices.toLocaleString()}</b> recorded prices</span><span>Method <b>${esc(s.settings.method)}</b> · ${s.settings.pooling === "wallet" ? "per wallet" : "universal"} · ${esc(s.settings.base)}</span>`;
-    $("sample").style.display = c.transactions ? "none" : "";
-    if (!c.transactions) {
-      $("results").classList.add("hidden");
-      return status("Your books are empty. Import transactions, or try the sample data to look around.");
-    }
-    status("");
-    signed($("st"), s.realized.shortTerm.gain);
-    signed($("lt"), s.realized.longTerm.gain);
-    signed($("total"), s.realized.total);
-    signed($("income"), s.income);
-    $("holdings").innerHTML = s.holdings.length
-      ? s.holdings.map((h) => `<tr><td>${esc(h.asset)}</td><td>${esc(h.amount)}</td><td>${fmt(h.costBasis)}</td><td>${h.marketValue == null ? "not priced" : fmt(h.marketValue)}</td><td class="${Number(h.unrealizedGain) < 0 ? "neg" : "pos"}">${fmt(h.unrealizedGain)}</td></tr>`).join("")
-      : `<tr><td colspan="5">No open positions</td></tr>`;
-    $("warnings-wrap").classList.toggle("hidden", !s.warnings.length);
-    $("warnings").innerHTML = s.warnings.map((w) => `<li>${esc(w.code)}: ${esc(w.message)}</li>`).join("");
-    const q = query();
-    $("downloads").innerHTML = ["disposals", "journal", "trial-balance", "rollforward", "holdings"]
-      .map((n) => `<a href="/api/home/${n}.csv${q ? "?" + q : ""}" download="${n}.csv">${n.replace("-", " ")}.csv</a>`).join("");
-    $("results").classList.remove("hidden");
-    $("results").querySelectorAll(".card").forEach((el) => { el.style.animation = "none"; el.offsetHeight; el.style.animation = ""; });
-    if (scroll) $("results").scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
-  }
-
-  $("run").onclick = () => busy($("run"), async () => {
-    try { await calculate(true); } catch (e) { status("Error: " + e.message); }
-  });
-  $("sample").onclick = () => busy($("sample"), async () => {
-    try { await getJson("/api/sample", { method: "POST" }); await calculate(true); status("Loaded the sample data."); }
-    catch (e) { status("Error: " + e.message); }
-  });
   $("signout").onclick = async () => {
     await fetch("/api/auth/signout", { method: "POST" });
     location.replace("/signin");
   };
-  fetch("/api/auth/status").then((r) => r.json()).then((s) => {
-    if (s.user) $("who").textContent = s.user;
-    else { $("who").hidden = true; $("signout").hidden = true; }
-  });
-  calculate(false).catch((e) => status("Error: " + e.message));
+  fetch("/api/auth/status").then((r) => (r.ok ? r.json() : {})).then((s) => {
+    if (s.user) {
+      $("who").textContent = s.user;
+      $("welcome").textContent = `Welcome back, ${s.user}.`;
+    } else {
+      $("who").hidden = true;
+      $("signout").hidden = true;
+    }
+  }).catch(() => {});
 </script>
 </body>
 </html>
