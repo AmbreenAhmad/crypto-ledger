@@ -44,6 +44,16 @@ Options: `--method FIFO|LIFO|HIFO`, `--pooling wallet|universal`, `--from/--to Y
 pnpm api   # then open http://localhost:3000
 ```
 
+The first visit asks you to create a sign-in (a name and a password of 8+ characters). After that,
+every visit starts at the sign-in page. Only a salted scrypt hash of the password is kept, in
+`data/users.json` (never committed). Sessions end after 12 hours or when the app restarts. Forgot the
+password? Stop the app, rename `data/users.json`, start again and create a new sign-in; your books are kept.
+
+After signing in you land on **Home**, in the look of the earlier home page: the totals from your
+books (short- and long-term gain, total realized, crypto income), holdings, warnings, the five CSV
+reports, From/To dates, and links to every page. The full app is at http://localhost:3000/app.
+**Help** (last in the menu) explains getting started, every page, the CSV files and common questions.
+
 The app has a left-hand menu with the same groups and pages as Tally:
 **Overview** (Dashboard) · **Manage** (Wallet/Bank Connection, Transactions, Contacts, Categories) ·
 **Reports** · **Accounting** (Tax Engine, Journal Entries, Reconciliation) · **Intelligence**
@@ -100,7 +110,7 @@ Every page shows the "Left to close" strip: prices needed, transactions to categ
 
 Your books are saved to `data/books.json` in this folder after every change, so they are still
 there after a restart. That folder is never committed to git. Set `DATA_FILE` to keep them elsewhere.
-The original import-and-report page is still at http://localhost:3000/classic.
+The original import-and-report page (its own in-memory data) is still at http://localhost:3000/classic.
 
 ### API
 

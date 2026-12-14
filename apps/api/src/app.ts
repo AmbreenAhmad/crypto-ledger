@@ -20,6 +20,8 @@ import {
 } from "@cryptoledger/core";
 import { parseGenericCsv, parsePricesCsv } from "@cryptoledger/importers";
 import { registerAdminRoutes } from "./routes-admin.js";
+import { Auth, registerAuth } from "./auth.js";
+import { registerHomeRoutes } from "./routes-home.js";
 import { registerLiveRoutes } from "./routes-live.js";
 import { registerBookRoutes } from "./routes.js";
 import type { Fetch } from "./live.js";
@@ -30,6 +32,8 @@ export interface AppOptions {
   dataFile?: string;
   /** Used for live prices and on-chain balances. Tests pass a fake one. */
   fetch?: Fetch;
+  /** File holding the sign-in (a salted hash, never the password). Without it, no sign-in is asked for (tests). */
+  usersFile?: string;
 }
 
 /**
@@ -77,10 +81,12 @@ export function buildApp(opts: AppOptions = {}): FastifyInstance {
   // Home page and sample data for the browser UI.
   const asset = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
   const pages: Record<string, string> = {
-    "/": asset("../public/app.html"),
+    "/": asset("../public/home.html"),
+    "/app": asset("../public/app.html"),
     "/classic": asset("../public/index.html"),
     "/wallets": asset("../public/wallets.html"),
   };
+  if (opts.usersFile) registerAuth(app, new Auth(opts.usersFile), store, asset("../public/signin.html"), asset("../public/signin.js"));
   for (const [path, html] of Object.entries(pages))
     app.get(path, async (_req, reply) => reply.type("text/html; charset=utf-8").send(html));
   const files: Record<string, [string, string]> = {
@@ -110,6 +116,7 @@ export function buildApp(opts: AppOptions = {}): FastifyInstance {
   });
   registerAdminRoutes(app, store);
   registerLiveRoutes(app, store, opts.fetch ?? fetch);
+  registerHomeRoutes(app, store);
 
   app.post("/transactions/import", async (req, reply) => {
     const { wallet } = z.object({ wallet: z.string().optional() }).parse(req.query);

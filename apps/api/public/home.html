@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Crypto Ledger</title>
+<link rel="stylesheet" href="/theme.css" />
+<style>
+  header nav .who { color: var(--muted); margin-left: 18px; font-size: 14px; }
+  header nav button.link { background: none; border: 0; box-shadow: none; padding: 0 0 0 14px; color: var(--pink-300); font: inherit; cursor: pointer; }
+  header nav button.link::after { display: none; }
+  .books { display: flex; flex-wrap: wrap; gap: 10px 28px; color: var(--muted); margin-bottom: 14px; }
+  .books b { color: var(--text); }
+  .pages { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; }
+  .pages .card h3 { margin: 0 0 8px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .pages a { display: block; padding: 4px 0; color: var(--pink-300); text-decoration: none; }
+  .pages a:hover { color: var(--pink-100); }
+  a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><div class="logo"></div>Crypto Ledger</a>
+  <nav><a href="/" class="active">Home</a><a href="/app#dashboard">Dashboard</a><a href="/app#transactions">Transactions</a><a href="/app#reports">Reports</a><a href="/app#help">Help</a>
+    <span class="who" id="who"></span><button class="link" id="signout">Sign out</button></nav>
+</header>
+<main>
+  <section class="hero reveal">
+    <h1>Crypto accounting, <span>balanced to the cent.</span></h1>
+    <p>Import wallet and exchange transactions, track cost basis lots with FIFO, LIFO or HIFO, and get realized gains, income, holdings and a double-entry journal ready for your general ledger.</p>
+  </section>
+
+  <section id="upload" class="card reveal d2">
+    <div class="books" id="books">Loading your books…</div>
+    <div class="grid controls">
+      <div><label for="from">From</label><input id="from" type="date" /></div>
+      <div><label for="to">To</label><input id="to" type="date" /></div>
+    </div>
+    <div class="actions">
+      <button id="run"><span class="spinner"></span>Calculate</button>
+      <a class="btn" href="/app#transactions"><button class="ghost" tabindex="-1">Import or edit transactions</button></a>
+      <a class="btn" href="/app#dashboard"><button class="ghost" tabindex="-1">Open the full dashboard</button></a>
+      <button id="sample" class="ghost" style="display:none"><span class="spinner"></span>Try with sample data</button>
+    </div>
+    <div id="status" class="status"></div>
+  </section>
+
+  <section id="results" class="hidden">
+    <div class="grid stats">
+      <div class="card stat"><div class="label">Short-term gain</div><div id="st" class="value">0</div></div>
+      <div class="card stat"><div class="label">Long-term gain</div><div id="lt" class="value">0</div></div>
+      <div class="card stat"><div class="label">Total realized</div><div id="total" class="value">0</div></div>
+      <div class="card stat"><div class="label">Crypto income</div><div id="income" class="value">0</div></div>
+    </div>
+
+    <h2>Holdings</h2>
+    <div class="card"><table>
+      <thead><tr><th>Asset</th><th>Quantity</th><th>Cost basis</th><th>Market value</th><th>Unrealized</th></tr></thead>
+      <tbody id="holdings"></tbody>
+    </table></div>
+
+    <div id="warnings-wrap" class="hidden">
+      <h2>Warnings</h2>
+      <div class="card"><ul id="warnings" class="warn"></ul></div>
+    </div>
+
+    <h2>Download reports</h2>
+    <div class="card downloads" id="downloads"></div>
+  </section>
+
+  <h2 class="reveal d3">All pages</h2>
+  <section class="pages reveal d3">
+    <div class="card"><h3>Overview</h3><a href="/app#dashboard">Dashboard</a></div>
+    <div class="card"><h3>Manage</h3><a href="/app#wallets">Wallet/Bank Connection</a><a href="/app#transactions">Transactions</a><a href="/app#contacts">Contacts</a><a href="/app#categories">Categories</a></div>
+    <div class="card"><h3>Reports</h3><a href="/app#reports">Reports</a></div>
+    <div class="card"><h3>Accounting</h3><a href="/app#tax">Tax Engine</a><a href="/app#journal">Journal Entries</a><a href="/app#reconciliation">Reconciliation</a></div>
+    <div class="card"><h3>Intelligence</h3><a href="/app#prices">Prices</a><a href="/app#defi">DeFi Positions</a></div>
+    <div class="card"><h3>Compliance</h3><a href="/app#audit">Audit Trail</a><a href="/app#integrations">Integrations</a><a href="/app#database">Database</a><a href="/app#settings">Settings</a></div>
+    <div class="card"><h3>Support</h3><a href="/app#help">Help</a></div>
+  </section>
+</main>
+<footer class="reveal d3">Crypto Ledger subledger. Figures are in the base currency and calculated locally by your server.</footer>
+
+<script>
+  // Old links such as /#prices now live under /app.
+  if (location.hash.length > 1) location.replace("/app" + location.hash);
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const fmt = (v) => (v === undefined || v === null ? "" : Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const signed = (el, v) => {
+    el.className = "value " + (Number(v) < 0 ? "neg" : "pos");
+    const target = Number(v), start = performance.now(), dur = 900;
+    if (reduced) return (el.textContent = fmt(target));
+    const tick = (t) => {
+      const k = Math.min(1, (t - start) / dur), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = fmt(target * e);
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+  async function busy(btn, fn) {
+    btn.disabled = true; btn.classList.add("loading");
+    try { await fn(); } finally { btn.disabled = false; btn.classList.remove("loading"); }
+  }
+  const status = (msg) => ($("status").textContent = msg);
+  async function getJson(url, init) {
+    const r = await fetch(url, init);
+    const j = await r.json();
+    if (r.status === 401) { location.replace("/signin"); throw new Error("Please sign in again"); }
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  }
+  function query() {
+    const q = new URLSearchParams();
+    if ($("from").value) q.set("from", $("from").value);
+    if ($("to").value) q.set("to", $("to").value);
+    return q.toString();
+  }
+
+  async function calculate(scroll) {
+    const s = await getJson("/api/home?" + query());
+    const c = s.counts;
+    $("books").innerHTML = `<span><b>${c.transactions.toLocaleString()}</b> transactions</span><span><b>${c.wallets}</b> wallets &amp; banks</span><span><b>${c.prices.toLocaleString()}</b> recorded prices</span><span>Method <b>${esc(s.settings.method)}</b> · ${s.settings.pooling === "wallet" ? "per wallet" : "universal"} · ${esc(s.settings.base)}</span>`;
+    $("sample").style.display = c.transactions ? "none" : "";
+    if (!c.transactions) {
+      $("results").classList.add("hidden");
+      return status("Your books are empty. Import transactions, or try the sample data to look around.");
+    }
+    status("");
+    signed($("st"), s.realized.shortTerm.gain);
+    signed($("lt"), s.realized.longTerm.gain);
+    signed($("total"), s.realized.total);
+    signed($("income"), s.income);
+    $("holdings").innerHTML = s.holdings.length
+      ? s.holdings.map((h) => `<tr><td>${esc(h.asset)}</td><td>${esc(h.amount)}</td><td>${fmt(h.costBasis)}</td><td>${h.marketValue == null ? "not priced" : fmt(h.marketValue)}</td><td class="${Number(h.unrealizedGain) < 0 ? "neg" : "pos"}">${fmt(h.unrealizedGain)}</td></tr>`).join("")
+      : `<tr><td colspan="5">No open positions</td></tr>`;
+    $("warnings-wrap").classList.toggle("hidden", !s.warnings.length);
+    $("warnings").innerHTML = s.warnings.map((w) => `<li>${esc(w.code)}: ${esc(w.message)}</li>`).join("");
+    const q = query();
+    $("downloads").innerHTML = ["disposals", "journal", "trial-balance", "rollforward", "holdings"]
+      .map((n) => `<a href="/api/home/${n}.csv${q ? "?" + q : ""}" download="${n}.csv">${n.replace("-", " ")}.csv</a>`).join("");
+    $("results").classList.remove("hidden");
+    $("results").querySelectorAll(".card").forEach((el) => { el.style.animation = "none"; el.offsetHeight; el.style.animation = ""; });
+    if (scroll) $("results").scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+  }
+
+  $("run").onclick = () => busy($("run"), async () => {
+    try { await calculate(true); } catch (e) { status("Error: " + e.message); }
+  });
+  $("sample").onclick = () => busy($("sample"), async () => {
+    try { await getJson("/api/sample", { method: "POST" }); await calculate(true); status("Loaded the sample data."); }
+    catch (e) { status("Error: " + e.message); }
+  });
+  $("signout").onclick = async () => {
+    await fetch("/api/auth/signout", { method: "POST" });
+    location.replace("/signin");
+  };
+  fetch("/api/auth/status").then((r) => r.json()).then((s) => {
+    if (s.user) $("who").textContent = s.user;
+    else { $("who").hidden = true; $("signout").hidden = true; }
+  });
+  calculate(false).catch((e) => status("Error: " + e.message));
+</script>
+</body>
+</html>

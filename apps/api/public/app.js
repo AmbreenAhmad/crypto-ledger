@@ -44,6 +44,10 @@ async function api(method, url, body, type = "application/json") {
     body: body === undefined ? undefined : type === "application/json" ? JSON.stringify(body) : body,
   });
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
+  if (res.status === 401 && data?.signIn) {
+    location.replace("/signin");
+    throw new Error("Please sign in again");
+  }
   if (!res.ok) {
     if (saving) setSaved("err");
     throw new Error(data?.error || `Request failed (${res.status})`);
@@ -146,6 +150,7 @@ const VIEWS = {
   integrations: ["Integrations", renderIntegrations],
   database: ["Database", renderDatabase],
   settings: ["Settings", renderSettings],
+  help: ["Help", renderHelp],
 };
 
 async function loadState() {
@@ -1301,12 +1306,24 @@ async function renderSettings(ct) {
     </div><div>
       <div class="card"><h3>Appearance</h3><select id="st-theme">${[["system", "Match my system"], ["light", "Light"], ["dark", "Dark"]].map(([v, n]) => `<option value="${v}" ${theme === v ? "selected" : ""}>${n}</option>`).join("")}</select>
         <p class="tm" style="font-size:12px">Saved in this browser only; it doesn't change your books.</p></div>
+      ${S.user ? `<div class="card"><h3>Sign-in</h3><div class="sub">Signed in as <b>${esc(S.user)}</b></div><button class="bt bt-g" id="st-pw">Change password</button></div>` : ""}
       <div class="card"><h3>Labels (${d.labels.length})</h3><div class="sub">Set on a transaction to change how it's treated</div>
         ${d.labels.map((l) => `<div style="display:flex;gap:10px;padding:4px 0"><span class="chip pink" style="min-width:120px;text-align:center">${esc(l)}</span><span class="tm" style="font-size:12.5px">${esc(LABEL_HELP[l] || "")}</span></div>`).join("")}</div>
       <div class="card"><h3>Contacts (${S.state.contacts.length})</h3>${S.state.contacts.slice(0, 8).map((c) => `<span class="chip" style="margin:2px">${esc(c.name)}</span>`).join("") || `<span class="tm">None yet.</span>`}
         <div style="margin-top:8px"><a href="#contacts">Manage contacts →</a></div></div>
       <div class="card"><h3>Data Summary</h3><div class="status-list">${Object.entries(d.counts).map(([k, v]) => `<div><span>${esc({ wallets: "Connections", transactions: "Transactions", contacts: "Contacts", accounts: "GL accounts", prices: "Recorded prices", extBalances: "External balances", audit: "Audit entries", snapshots: "Snapshots" }[k] || k)}</span><span class="tm">${v.toLocaleString()}</span></div>`).join("")}</div></div>
     </div></div>`;
+  if ($("#st-pw")) $("#st-pw").onclick = () => modal("Change password", `<label>Current password</label><input name="current" type="password" required autocomplete="current-password" />
+      <label>New password (at least 8 characters)</label><input name="next" type="password" required minlength="8" autocomplete="new-password" />
+      <label>New password again</label><input name="again" type="password" required autocomplete="new-password" />`, {
+    okText: "Change password",
+    onOk: async (f) => {
+      const v = Object.fromEntries(f);
+      if (v.next !== v.again) throw new Error("The two new passwords are different");
+      await api("POST", "/api/auth/password", { current: v.current, next: v.next });
+      toast("Password changed. Other open sessions were signed out.");
+    },
+  });
   $("#st-theme").onchange = (e) => { localStorage.setItem("cl-theme", e.target.value); applyTheme(e.target.value); };
   $("#st-save").onclick = async () => {
     try {
@@ -1322,7 +1339,94 @@ async function renderSettings(ct) {
   };
 }
 
+// ---------- Help ----------
+const HELP = [
+  ["Getting started", [
+    ["Your first time", `<ol>
+      <li>Open <a href="#wallets">Wallet/Bank Connection</a> and add each wallet, exchange account and bank account (+ Add Connection).</li>
+      <li>Open <a href="#transactions">Transactions</a> and import your transactions CSV (More Actions → Import transactions CSV). The columns are listed under "CSV files" below.</li>
+      <li>Fix what the "Left to close" strip at the top shows: prices needed, transactions to categorise, transactions to review.</li>
+      <li>Check the <a href="#dashboard">Dashboard</a>, then the <a href="#reports">Reports</a> and the <a href="#tax">Tax Engine</a>.</li>
+      <li>Record a balance from a statement or explorer and run <a href="#reconciliation">Reconciliation</a>.</li>
+      <li>Download a backup from <a href="#database">Database</a> now and then.</li></ol>
+      <p>Just looking around? Load the sample data from Transactions → More Actions, or from Home.</p>`],
+    ["The Home page and signing in", `<p>Home (the first page after signing in) shows the totals from your books: short- and long-term gains, total realized, crypto income, holdings, warnings and the five CSV reports. Pick From and To dates and press Calculate to see one period.</p>
+      <p>Signing in protects your books on this computer. Sign out with the button at the top right. The app also signs everyone out when it is restarted.</p>`],
+  ]],
+  ["The pages", [
+    ["Overview and Manage", `<ul>
+      <li><b>Dashboard:</b> portfolio value, realized P&L, transactions, fees, holdings by asset or wallet, tax summary, system status.</li>
+      <li><b>Wallet/Bank Connection:</b> your wallets and accounts. "Check on-chain" reads a wallet's real balance (Bitcoin, Stellar, Ethereum-type networks) when it has an address.</li>
+      <li><b>Transactions:</b> every transaction, with tabs, search and filters. Click a row for details; tick rows to categorise, set a contact or label, or delete many at once.</li>
+      <li><b>Contacts</b> and <b>Categories</b> (your chart of accounts).</li></ul>`],
+    ["Reports and Accounting", `<ul>
+      <li><b>Reports:</b> Balance Report, Balance Sheet, Profit &amp; Loss, Trial Balance &amp; Ledger, Journal Entry Report, Categorized Transactions. Each has Export CSV.</li>
+      <li><b>Tax Engine:</b> gains by tax year with FIFO, LIFO or HIFO; disposals (Form 8949 style), open lots, wash sales.</li>
+      <li><b>Journal Entries:</b> every double-entry entry, checked as balanced.</li>
+      <li><b>Reconciliation:</b> your books against balances from statements, explorers or the networks.</li></ul>`],
+    ["Intelligence and Compliance", `<ul>
+      <li><b>Prices:</b> the prices used to value transactions. "Get prices" fills missing days from Coinbase.</li>
+      <li><b>DeFi Positions:</b> lending, staking and liquidity positions you import from a template.</li>
+      <li><b>Audit Trail:</b> every change, who made it and when, in a chain that shows tampering.</li>
+      <li><b>Integrations:</b> previews of QuickBooks and NetSuite entries. Nothing is sent.</li>
+      <li><b>Database:</b> backup, restore and clear.</li>
+      <li><b>Settings:</b> cost basis method, tax year, price and reconciliation rules, appearance, password.</li></ul>`],
+  ]],
+  ["CSV files", [
+    ["Transactions CSV", `<p>Columns (the first row): <code>Date, Wallet, Sent Amount, Sent Currency, Received Amount, Received Currency, Fee Amount, Fee Currency, Value, Label, Description, TxHash</code></p>
+      <p>Date like <code>2024-01-05 09:00:00</code> (UTC). Leave cells empty when they don't apply. A file with any bad row imports nothing, and the rows to fix are listed.</p>`],
+    ["Prices CSV", `<p>Columns: <code>Asset, Date, Price</code>, for example <code>BTC, 2024-03-01, 62000</code>. One price per asset per day, in US dollars.</p>`],
+    ["DeFi positions CSV", `<p>Download the template on <a href="#defi">DeFi Positions</a>. Columns: <code>Wallet, Protocol, Market, Kind, Asset, Quantity, As Of, Source, Evidence</code>. Kind is one of supplied, collateral, borrowed, lp, staked, reward, none.</p>`],
+  ]],
+  ["Questions", [
+    ["Why does a transaction say \"price needed\"?", `<p>Its value in dollars isn't known. Press "Get prices" on <a href="#prices">Prices</a>, import a prices CSV, or type the value on the transaction.</p>`],
+    ["Where are my books saved?", `<p>In the file <code>data\\books.json</code> inside the crypto-ledger folder, saved after every change. It is never uploaded to GitHub. Keep a copy with Database → Download backup.</p>`],
+    ["Forgot my password", `<p>The password can't be read back. To make a new sign-in (your books are kept):</p>
+      <ol><li>Stop the app: click the PowerShell window and press Ctrl+C.</li>
+      <li>Rename the sign-in file. In PowerShell, run these one at a time:<pre>cd $HOME\\Documents\\crypto-ledger</pre><pre>Rename-Item data\\users.json users-old.json</pre></li>
+      <li>Start the app again:<pre>pnpm api</pre></li>
+      <li>Open http://localhost:3000 and create a new sign-in.</li></ol>`],
+    ["How do I get the newest version?", `<p>Stop the app (Ctrl+C), then in PowerShell run these one at a time:</p>
+      <pre>cd $HOME\\Documents\\crypto-ledger</pre><pre>git checkout main</pre><pre>git pull</pre><pre>pnpm install</pre><pre>pnpm api</pre>
+      <p>Then open http://localhost:3000.</p>`],
+    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Check on-chain" and "Refresh balances" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com), and only when you press them. They receive the asset names or the wallet address, nothing else.</p>`],
+    ["I made a mistake. Can I undo it?", `<p>Edit or delete the transaction; the Audit Trail keeps a record. After a restore, Database → Undo restore puts the books back. Keeping regular backups is the safest way.</p>`],
+  ]],
+];
+S.help = { q: "" };
+function renderHelp(ct) {
+  const words = S.help.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = (title, html) => words.every((w) => (title + " " + html.replace(/<[^>]+>/g, " ")).toLowerCase().includes(w));
+  const sections = HELP.map(([group, items]) => [group, items.filter(([t, h]) => hit(t, h))]).filter(([, items]) => items.length);
+  ct.innerHTML = `<div class="ph"><div><h2>Help</h2><div class="sub">How to use Crypto Ledger: getting started, every page, CSV files and common questions.</div></div>
+      <div class="acts"><input id="hp-q" type="search" placeholder="Search help…" value="${esc(S.help.q)}" style="width:260px" /></div></div>
+    ${sections.length ? sections.map(([group, items]) => `<div class="card help"><h3>${esc(group)}</h3>
+      ${items.map(([t, h], i) => `<details ${words.length || (group === "Getting started" && i === 0) ? "open" : ""}><summary>${esc(t)}</summary><div class="help-b">${h}</div></details>`).join("")}</div>`).join("")
+      : `<div class="card empty"><h3>Nothing found</h3><p>Try other words, or clear the search.</p></div>`}`;
+  const q = $("#hp-q");
+  q.oninput = () => {
+    S.help.q = q.value;
+    const pos = q.selectionStart;
+    renderHelp(ct);
+    const n = $("#hp-q");
+    n.focus();
+    n.setSelectionRange(pos, pos);
+  };
+}
+
 // ---------- Start ----------
+// Who is signed in (nothing shows when the app runs without sign-in).
+fetch("/api/auth/status").then((r) => (r.ok ? r.json() : null)).then((a) => {
+  if (!a?.user) return;
+  const el = $("#tb-user");
+  el.hidden = false;
+  el.innerHTML = `<span class="tm">${esc(a.user)}</span> <button class="bt bt-g bt-sm" id="signout">Sign out</button>`;
+  $("#signout").onclick = async () => {
+    await fetch("/api/auth/signout", { method: "POST" });
+    location.replace("/signin");
+  };
+  S.user = a.user;
+}).catch(() => {});
 window.addEventListener("hashchange", route);
 window.go = go;
 route();
