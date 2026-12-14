@@ -12,15 +12,69 @@ export const HOSTS = {
   horizon: "https://horizon.stellar.org",
 } as const;
 
-/** EVM networks read with a public JSON-RPC node (native coin only). */
-export const EVM_RPC: Record<string, { url: string; symbol: string }> = {
-  Ethereum: { url: "https://ethereum-rpc.publicnode.com", symbol: "ETH" },
-  Base: { url: "https://base-rpc.publicnode.com", symbol: "ETH" },
-  "Arbitrum One": { url: "https://arbitrum-one-rpc.publicnode.com", symbol: "ETH" },
-  Optimism: { url: "https://optimism-rpc.publicnode.com", symbol: "ETH" },
-  "Polygon PoS": { url: "https://polygon-bor-rpc.publicnode.com", symbol: "POL" },
-  "BNB Smart Chain": { url: "https://bsc-rpc.publicnode.com", symbol: "BNB" },
-  "Avalanche C-Chain": { url: "https://avalanche-c-chain-rpc.publicnode.com", symbol: "AVAX" },
+/** A well-known token contract (the symbol is what the books use). */
+export interface EvmToken {
+  symbol: string;
+  address: string;
+}
+/**
+ * EVM networks: a public JSON-RPC node for balances, the chain id (for history), the native coin,
+ * and the main tokens read with Check on-chain. Decimals are read from each contract, not assumed.
+ */
+export const EVM_RPC: Record<string, { url: string; symbol: string; chainId: number; tokens: EvmToken[] }> = {
+  Ethereum: {
+    url: "https://ethereum-rpc.publicnode.com", symbol: "ETH", chainId: 1,
+    tokens: [
+      { symbol: "USDC", address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" },
+      { symbol: "USDT", address: "0xdAC17F958D2ee523a2206206994597C13D831ec7" },
+      { symbol: "DAI", address: "0x6B175474E89094C44Da98b954EedeAC495271d0F" },
+      { symbol: "WETH", address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" },
+      { symbol: "WBTC", address: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599" },
+    ],
+  },
+  Base: {
+    url: "https://base-rpc.publicnode.com", symbol: "ETH", chainId: 8453,
+    tokens: [
+      { symbol: "USDC", address: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" },
+      { symbol: "WETH", address: "0x4200000000000000000000000000000000000006" },
+    ],
+  },
+  "Arbitrum One": {
+    url: "https://arbitrum-one-rpc.publicnode.com", symbol: "ETH", chainId: 42161,
+    tokens: [
+      { symbol: "USDC", address: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831" },
+      { symbol: "USDT", address: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9" },
+      { symbol: "WETH", address: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1" },
+    ],
+  },
+  Optimism: {
+    url: "https://optimism-rpc.publicnode.com", symbol: "ETH", chainId: 10,
+    tokens: [
+      { symbol: "USDC", address: "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85" },
+      { symbol: "WETH", address: "0x4200000000000000000000000000000000000006" },
+    ],
+  },
+  "Polygon PoS": {
+    url: "https://polygon-bor-rpc.publicnode.com", symbol: "POL", chainId: 137,
+    tokens: [
+      { symbol: "USDC", address: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359" },
+      { symbol: "USDT", address: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F" },
+    ],
+  },
+  "BNB Smart Chain": {
+    url: "https://bsc-rpc.publicnode.com", symbol: "BNB", chainId: 56,
+    tokens: [
+      { symbol: "USDT", address: "0x55d398326f99059fF775485246999027B3197955" },
+      { symbol: "USDC", address: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d" },
+    ],
+  },
+  "Avalanche C-Chain": {
+    url: "https://avalanche-c-chain-rpc.publicnode.com", symbol: "AVAX", chainId: 43114,
+    tokens: [
+      { symbol: "USDC", address: "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E" },
+      { symbol: "USDT", address: "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7" },
+    ],
+  },
 };
 
 export const ADDRESS_RULES: Record<string, RegExp> = {
@@ -93,15 +147,50 @@ export async function readWallet(f: Fetch, network: string, address: string): Pr
     });
     return { balances, source: "Horizon (Stellar)" };
   }
-  const rpc = EVM_RPC[network]!;
-  const d = (await getJson(f, rpc.url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: [address, "latest"] }),
-  })) as { result?: unknown; error?: { message?: string } };
-  if (d.error) throw new Error(`${new URL(rpc.url).host}: ${d.error.message ?? "error"}`);
-  if (typeof d.result !== "string" || !/^0x[0-9a-fA-F]+$/.test(d.result)) throw new Error(`${new URL(rpc.url).host} sent an answer the app doesn't understand`);
-  return { balances: [{ asset: rpc.symbol, quantity: fromUnits(BigInt(d.result), 18) }], source: `${new URL(rpc.url).host} (${rpc.symbol} only; tokens not read)` };
+  return readEvm(f, EVM_RPC[network]!, address);
+}
+
+const BALANCE_OF = "0x70a08231";
+const DECIMALS = "0x313ce567";
+const word = (hex: string) => hex.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+const isHex = (v: unknown): v is string => typeof v === "string" && /^0x[0-9a-fA-F]*$/.test(v);
+
+/** Native coin plus the listed tokens, in one batched JSON-RPC request. */
+async function readEvm(f: Fetch, rpc: (typeof EVM_RPC)[string], address: string): Promise<{ balances: ReadBalance[]; source: string }> {
+  const host = new URL(rpc.url).host;
+  const calls = [
+    { jsonrpc: "2.0", id: 0, method: "eth_getBalance", params: [address, "latest"] },
+    ...rpc.tokens.flatMap((t, i) => [
+      { jsonrpc: "2.0", id: 2 * i + 1, method: "eth_call", params: [{ to: t.address, data: BALANCE_OF + word(address) }, "latest"] },
+      { jsonrpc: "2.0", id: 2 * i + 2, method: "eth_call", params: [{ to: t.address, data: DECIMALS }, "latest"] },
+    ]),
+  ];
+  const d = await getJson(f, rpc.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(calls) });
+  if (!Array.isArray(d)) {
+    const err = (d as { error?: { message?: string } })?.error?.message;
+    throw new Error(err ? `${host}: ${err}` : `${host} sent an answer the app doesn't understand`);
+  }
+  const byId = new Map<number, unknown>();
+  for (const r of d as { id?: unknown; result?: unknown }[]) if (typeof r?.id === "number" && !("error" in r && r.error)) byId.set(r.id, r.result);
+  const native = byId.get(0);
+  if (!isHex(native) || native === "0x") throw new Error(`${host} sent an answer the app doesn't understand`);
+  const balances: ReadBalance[] = [{ asset: rpc.symbol, quantity: fromUnits(BigInt(native), 18) }];
+  let tokensRead = 0;
+  rpc.tokens.forEach((t, i) => {
+    const bal = byId.get(2 * i + 1);
+    const dec = byId.get(2 * i + 2);
+    // A token that didn't answer properly is left out (and said so in the source), never shown as 0.
+    if (!isHex(bal) || bal.length < 3 || !isHex(dec) || dec.length < 3) return;
+    const decimals = Number(BigInt(dec));
+    if (decimals > 36) return;
+    tokensRead++;
+    balances.push({ asset: t.symbol, quantity: fromUnits(BigInt(bal), decimals) });
+  });
+  const missed = rpc.tokens.length - tokensRead;
+  return {
+    balances,
+    source: `${host} (${rpc.symbol} and ${tokensRead} listed token${tokensRead === 1 ? "" : "s"}${missed ? `; ${missed} didn't answer` : ""})`,
+  };
 }
 
 // ---------------------------------------------------------------- Prices

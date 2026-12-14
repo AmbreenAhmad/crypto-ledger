@@ -4,6 +4,8 @@ import { Decimal, ZERO, holdings, sum, toCsv } from "@cryptoledger/core";
 import { parseCsvRecords } from "@cryptoledger/importers";
 import { compute, latestPrices, transactionRows } from "./books.js";
 import { coinbaseCloses, readWallet, readable, type Fetch } from "./live.js";
+import { evmHistory, type KeyStore } from "./evm-history.js";
+import { EVM_RPC } from "./live.js";
 import { bookQuantityAt } from "./recon.js";
 import { DEFI_KINDS, newId, type BookStore, type Books, type DefiLine, type Wallet } from "./store.js";
 
@@ -19,7 +21,7 @@ const DAY = 86_400_000;
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Live prices and balances (public APIs, on request only), DeFi Positions and Integrations. */
-export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fetch) {
+export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fetch, keys: KeyStore, opts: { pause?: number } = {}) {
   const B = () => store.books;
   const done = <T>(v: T) => {
     store.save();
@@ -58,8 +60,11 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     const { balances, source } = await readWallet(f, w.network, w.address);
     const at = new Date().toISOString();
     B().walletBalances = B().walletBalances.filter((x) => x.wallet !== w.name);
-    for (const x of balances) B().walletBalances.push({ wallet: w.name, asset: x.asset, quantity: x.quantity, at, source });
-    store.audit("read", "wallet balance", `Read ${w.name} on ${w.network}: ${balances.map((x) => `${x.quantity} ${x.asset}`).join(", ") || "no balances"}`);
+    // Tokens at 0 are only kept when the books hold them in this wallet (so a difference shows).
+    const inBooks = new Set(B().transactions.filter((t) => t.wallet === w.name).flatMap((t) => [t.sent?.asset, t.received?.asset, t.fee?.asset]));
+    const kept = balances.filter((x, i) => i === 0 || !new Decimal(x.quantity).isZero() || inBooks.has(x.asset));
+    for (const x of kept) B().walletBalances.push({ wallet: w.name, asset: x.asset, quantity: x.quantity, at, source });
+    store.audit("read", "wallet balance", `Read ${w.name} on ${w.network}: ${kept.map((x) => `${x.quantity} ${x.asset}`).join(", ") || "no balances"}`);
     return walletRows(B(), w.name);
   };
   app.post<{ Params: { id: string } }>("/api/wallets/:id/check", async (req) => {
@@ -90,7 +95,36 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     readable: Object.fromEntries(B().wallets.map((w) => [w.id, readable(w.network, w.address)])),
     rows: B().wallets.flatMap((w) => walletRows(B(), w.name)),
     tolerance: B().settings.reconTolerance,
+    evmNetworks: Object.keys(EVM_RPC),
   }));
+
+  // ---------------- EVM history (Blockscout, needs a free API key) ----------------
+  app.get("/api/keys", async () => ({ blockscout: keys.masked("blockscout") }));
+  app.put("/api/keys", async (req) => {
+    const b = z.object({ blockscout: z.union([z.null(), z.string().trim().regex(/^[A-Za-z0-9_-]{8,200}$/, "That doesn't look like an API key")]) }).parse(req.body);
+    keys.set("blockscout", b.blockscout);
+    store.audit("update", "api key", b.blockscout ? "Saved the Blockscout API key" : "Removed the Blockscout API key");
+    store.save();
+    return { blockscout: keys.masked("blockscout") };
+  });
+  app.post<{ Params: { id: string } }>("/api/wallets/:id/history", async (req) => {
+    const w = B().wallets.find((x) => x.id === req.params.id);
+    if (!w) throw new HttpError(404, "Connection not found");
+    if (!(w.network in EVM_RPC)) throw new HttpError(400, `Importing history works for EVM networks (${Object.keys(EVM_RPC).join(", ")})`);
+    const ok = readable(w.network, w.address);
+    if (!ok.ok) throw new HttpError(400, ok.why);
+    const key = keys.get("blockscout");
+    if (!key) throw new HttpError(400, "Add your free Blockscout API key first (Settings → API keys)");
+    const h = await evmHistory(f, w.network, w.address, key, opts);
+    // Skip what is already in this wallet's books (same transaction hash), so it can be run again.
+    const have = new Set(B().transactions.filter((t) => t.wallet === w.name && t.txHash).map((t) => t.txHash!.toLowerCase()));
+    const fresh = h.transactions.filter((t) => !have.has(t.txHash.toLowerCase()));
+    const batch = newId();
+    const now = new Date().toISOString();
+    for (const t of fresh) B().transactions.push({ ...t, wallet: w.name, id: newId(), source: "chain", batch, createdAt: now, updatedAt: now });
+    if (fresh.length) store.audit("import", "transaction", `Imported ${fresh.length} transactions for ${w.name} from ${w.network} (Blockscout)`);
+    return done({ imported: fresh.length, alreadyThere: h.transactions.length - fresh.length, read: h.read, truncated: h.truncated, skippedTokens: h.skippedTokens });
+  });
 
   // ---------------- DeFi Positions ----------------
   const DefiRow = z.object({
@@ -267,6 +301,8 @@ function integrationsPreview(b: Books) {
     ["GET/POST", "/api/recon, /api/recon/balances, /api/recon/run", "Reconciliation"],
     ["GET/POST/DELETE", "/api/prices, /api/prices/fetch", "Prices; fetch daily closes"],
     ["POST", "/api/wallets/{id}/check, /api/wallets/refresh", "Read balances from the networks"],
+    ["POST", "/api/wallets/{id}/history", "Import an EVM wallet's transaction history (Blockscout)"],
+    ["GET/PUT", "/api/keys", "API keys (only whether one is set is shown)"],
     ["GET/POST/DELETE", "/api/defi, /api/defi/import", "DeFi positions"],
     ["GET/POST", "/api/audit, /api/snapshots", "Audit trail and snapshots"],
     ["GET/POST", "/api/backup, /api/restore, /api/clear", "Backup, restore, clear"],

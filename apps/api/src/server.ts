@@ -9,7 +9,7 @@ const dataFile = process.env.DATA_FILE ?? fileURLToPath(new URL("../../../data/b
 const usersFile = process.env.USERS_FILE ?? join(dirname(dataFile), "users.json");
 let app: ReturnType<typeof buildApp>;
 try {
-  app = buildApp({ dataFile, usersFile });
+  app = buildApp({ dataFile, usersFile, keysFile: process.env.KEYS_FILE ?? join(dirname(dataFile), "keys.json") });
 } catch (e) {
   // The books file failed its checks: stop rather than load part of it or overwrite it.
   console.error(`Could not start: ${(e as Error).message}\nNothing was changed. Books: ${dataFile}. Sign-in: ${usersFile}.\nIf a file is damaged, restore a backup or move it away, then start again.`);

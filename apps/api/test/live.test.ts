@@ -75,8 +75,18 @@ describe("Live prices and on-chain balances (public APIs, faked here)", () => {
       [`https://mempool.space/api/address/${BTC_ADDR}`]: () => ({ body: { chain_stats: { funded_txo_sum: 9_000_000, spent_txo_sum: 10_000 } } }),
       [`https://horizon.stellar.org/accounts/${XLM_ADDR}`]: () => ({ status: 404, body: {} }),
       "https://ethereum-rpc.publicnode.com": (_u, init) => {
-        expect(JSON.parse(String(init?.body))).toMatchObject({ method: "eth_getBalance", params: [ETH_ADDR, "latest"] });
-        return { body: { jsonrpc: "2.0", id: 1, result: "0x1bc16d674ec80000" } }; // 2 ETH
+        const calls = JSON.parse(String(init?.body));
+        expect(calls[0]).toMatchObject({ method: "eth_getBalance", params: [ETH_ADDR, "latest"] });
+        // 2 ETH; USDC (6 decimals) 1,234.5; every other token 0; DAI doesn't answer.
+        return { body: calls.map((c: { id: number; method: string; params: [{ to: string; data: string }] }) => {
+          if (c.method === "eth_getBalance") return { jsonrpc: "2.0", id: c.id, result: "0x1bc16d674ec80000" };
+          const token = c.params[0].to.toLowerCase();
+          if (token === "0x6b175474e89094c44da98b954eedeac495271d0f") return { jsonrpc: "2.0", id: c.id, error: { code: -32000, message: "execution reverted" } };
+          const usdc = token === "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+          if (c.params[0].data === "0x313ce567") return { jsonrpc: "2.0", id: c.id, result: "0x" + (usdc ? 6 : 18).toString(16).padStart(64, "0") };
+          expect(c.params[0].data).toBe("0x70a08231" + ETH_ADDR.slice(2).toLowerCase().padStart(64, "0"));
+          return { jsonrpc: "2.0", id: c.id, result: "0x" + (usdc ? 1_234_500_000n : 0n).toString(16).padStart(64, "0") };
+        }) };
       },
     });
     const app = buildApp({ fetch: net.f });
@@ -99,7 +109,11 @@ describe("Live prices and on-chain balances (public APIs, faked here)", () => {
     ]);
     const rows = (await app.inject({ url: "/api/wallets/balances" })).json().rows;
     expect(rows.find((r: { wallet: string }) => r.wallet === "Lobstr")).toMatchObject({ asset: "XLM", api: "0", status: "MATCHED" });
-    expect(rows.find((r: { wallet: string }) => r.wallet === "MetaMask")).toMatchObject({ asset: "ETH", api: "2", books: "0", diff: "-2", status: "DIFFERENCE" });
+    const mm = rows.filter((r: { wallet: string }) => r.wallet === "MetaMask");
+    expect(mm.find((r: { asset: string }) => r.asset === "ETH")).toMatchObject({ api: "2", books: "0", diff: "-2", status: "DIFFERENCE" });
+    // Tokens: USDC read; tokens at 0 that the books don't hold are left out; DAI didn't answer.
+    expect(mm.map((r: { asset: string }) => r.asset).sort()).toEqual(["ETH", "USDC"]);
+    expect(mm.find((r: { asset: string }) => r.asset === "USDC")).toMatchObject({ api: "1234.5", source: "ethereum-rpc.publicnode.com (ETH and 4 listed tokens; 1 didn't answer)" });
   });
 
   it("refuses unreadable wallets and reports network failures without saving a balance", async () => {

@@ -21,6 +21,7 @@ import {
 import { parseGenericCsv, parsePricesCsv } from "@cryptoledger/importers";
 import { registerAdminRoutes } from "./routes-admin.js";
 import { Auth, registerAuth } from "./auth.js";
+import { KeyStore } from "./evm-history.js";
 import { registerLiveRoutes } from "./routes-live.js";
 import { registerBookRoutes } from "./routes.js";
 import type { Fetch } from "./live.js";
@@ -33,6 +34,10 @@ export interface AppOptions {
   fetch?: Fetch;
   /** File holding the sign-in (a salted hash, never the password). Without it, no sign-in is asked for (tests). */
   usersFile?: string;
+  /** File holding API keys (kept out of the books, so backups never carry them). */
+  keysFile?: string;
+  /** Pause between paged history requests (tests use 0). */
+  pause?: number;
 }
 
 /**
@@ -114,7 +119,7 @@ export function buildApp(opts: AppOptions = {}): FastifyInstance {
     prices: asset(samples["prices.csv"]!),
   });
   registerAdminRoutes(app, store);
-  registerLiveRoutes(app, store, opts.fetch ?? fetch);
+  registerLiveRoutes(app, store, opts.fetch ?? fetch, new KeyStore(opts.keysFile), { pause: opts.pause });
 
   app.post("/transactions/import", async (req, reply) => {
     const { wallet } = z.object({ wallet: z.string().optional() }).parse(req.query);
