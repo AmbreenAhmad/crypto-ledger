@@ -93,9 +93,13 @@ describe("Books API (app pages)", () => {
     expect((await app.inject({ method: "POST", url: "/api/accounts", payload: { code: "6500", name: "Dup", group: "Expenses" } })).statusCode).toBe(409);
     expect((await app.inject({ method: "DELETE", url: `/api/accounts/${a.id}` })).statusCode).toBe(200);
 
-    const del = await app.inject({ method: "DELETE", url: `/api/wallets/${w.id}?withTransactions=true` });
+    // Deleting a wallet always deletes its transactions first, and both are in the audit trail.
+    const del = await app.inject({ method: "DELETE", url: `/api/wallets/${w.id}` });
     expect(del.json()).toEqual({ deleted: true, transactionsDeleted: 1 });
     expect((await app.inject({ url: "/api/transactions" })).json().rows).toHaveLength(0);
+    const audit = JSON.stringify((await app.inject({ url: "/api/backup" })).json().audit ?? []);
+    expect(audit).toContain("Deleted 1 transactions of");
+    expect(audit).toContain("Deleted connection");
   });
 
   it("loads sample data only into empty books", async () => {
