@@ -157,6 +157,12 @@ export interface WalletBalance {
   at: string;
   source: string;
 }
+/** A token contract seen in a wallet's imported history, so Balance check can read its balance too. */
+export interface TokenContract {
+  network: string;
+  symbol: string;
+  address: string;
+}
 export interface Settings {
   method: "FIFO" | "LIFO" | "HIFO";
   pooling: "wallet" | "universal";
@@ -189,6 +195,7 @@ export interface Books {
   defi: DefiLine[];
   defiImports: DefiImport[];
   walletBalances: WalletBalance[];
+  tokenContracts: TokenContract[];
 }
 
 /** Default chart of accounts. Codes match the engine's posting accounts (packages/core/src/accounts.ts). */
@@ -276,6 +283,7 @@ export const BooksSchema = z.object({
   })),
   defiImports: z.array(z.object({ batch: z.string(), at: iso, file: z.string().max(200), lines: z.number(), dates: z.array(z.string()) })),
   walletBalances: z.array(z.object({ wallet: z.string(), asset: z.string().max(40), quantity: z.string().regex(/^\d+(\.\d+)?$/), at: iso, source: z.string().max(200) })),
+  tokenContracts: z.array(z.object({ network: z.string().max(40), symbol: z.string().min(1).max(20), address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) })),
 });
 
 /** Fills in fields added in later versions, then validates. Throws with the first problem found. */
@@ -327,6 +335,7 @@ export function emptyBooks(): Books {
     defi: [],
     defiImports: [],
     walletBalances: [],
+    tokenContracts: [],
   };
 }
 

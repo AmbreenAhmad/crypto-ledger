@@ -55,6 +55,7 @@ interface EsTokenTx extends EsTx {
   tokenSymbol?: string;
   tokenDecimal?: string;
   logIndex?: string;
+  contractAddress?: string;
 }
 
 export interface Leg {
@@ -165,6 +166,8 @@ export async function evmHistory(f: Fetch, network: string, address: string, api
   if (pause) await sleep(pause);
   const tokens = await list<EsTokenTx>(f, rpc.chainId, network, "tokentx", address, apiKey, pause, blocks);
 
+  // Token contracts this wallet moved, so Balance check can read their balances later.
+  const contracts = new Map<string, string>();
   const byHash = new Map<string, { date: string; outs: Leg[]; ins: Leg[]; fee?: Leg; method?: string; failed?: boolean }>();
   // Outside the chosen days counts as no date, so the record is left out.
   const dateOf = (t: EsTx) => {
@@ -224,6 +227,9 @@ export async function evmHistory(f: Fetch, network: string, address: string, api
     const leg = { asset: symbol.toUpperCase(), amount: fromUnits(BigInt(t.value), Number(t.tokenDecimal)) };
     if (from === me) e.outs.push(leg);
     else if (to === me) e.ins.push(leg);
+    else continue;
+    const ca = t.contractAddress?.toLowerCase();
+    if (ca && /^0x[0-9a-f]{40}$/.test(ca)) contracts.set(ca, leg.asset);
   }
 
   const out: ChainTx[] = [];
@@ -241,5 +247,6 @@ export async function evmHistory(f: Fetch, network: string, address: string, api
     read: { transactions: txs.items.length, internal: internal.items.length, tokenTransfers: tokens.items.length },
     truncated: txs.truncated || internal.truncated || tokens.truncated,
     skippedTokens: skipped,
+    contracts: [...contracts].map(([address, symbol]) => ({ symbol, address })),
   };
 }

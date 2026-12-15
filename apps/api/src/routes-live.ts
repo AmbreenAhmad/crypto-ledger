@@ -7,6 +7,7 @@ import { cmcCloses, coinbaseCloses, readWallet, readable, type Fetch } from "./l
 import { evmHistory, type KeyStore } from "./evm-history.js";
 import { EVM_RPC } from "./live.js";
 import { bookQuantityAt } from "./recon.js";
+import { balanceCheck, walletRows } from "./balance-check.js";
 import { DEFI_KINDS, newId, type BookStore, type Books, type DefiLine, type Wallet } from "./store.js";
 
 class HttpError extends Error {
@@ -66,7 +67,8 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
 
   // ---------------- Wallet balances (on-chain, read-only) ----------------
   const checkWallet = async (w: Wallet) => {
-    const { balances, source } = await readWallet(f, w.network, w.address);
+    const extra = B().tokenContracts.filter((c) => c.network === w.network);
+    const { balances, source } = await readWallet(f, w.network, w.address, extra);
     const at = new Date().toISOString();
     B().walletBalances = B().walletBalances.filter((x) => x.wallet !== w.name);
     // Tokens at 0 are only kept when the books hold them in this wallet (so a difference shows).
@@ -82,6 +84,12 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     const ok = readable(w.network, w.address);
     if (!ok.ok) throw new HttpError(400, ok.why);
     return done({ wallet: w.name, rows: await checkWallet(w) });
+  });
+  // Balance check: blockchain against software, per token, with hints where they differ (no network call).
+  app.get<{ Params: { id: string } }>("/api/wallets/:id/compare", async (req) => {
+    const w = B().wallets.find((x) => x.id === req.params.id);
+    if (!w) throw new HttpError(404, "Connection not found");
+    return { ...balanceCheck(B(), w.name), network: w.network, address: w.address, readable: readable(w.network, w.address), canImportHistory: w.network in EVM_RPC };
   });
   app.post("/api/wallets/refresh", async () => {
     const out: { wallet: string; ok: boolean; error?: string; skipped?: string }[] = [];
@@ -138,6 +146,9 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     const fresh = h.transactions.filter((t) => !have.has(t.txHash.toLowerCase()));
     const batch = newId();
     const now = new Date().toISOString();
+    // Remember the token contracts seen, so Balance check reads those tokens too.
+    const known = new Set(B().tokenContracts.map((c) => `${c.network}|${c.address.toLowerCase()}`));
+    for (const c of h.contracts) if (!known.has(`${w.network}|${c.address}`)) B().tokenContracts.push({ network: w.network, ...c });
     for (const t of fresh) B().transactions.push({ ...t, wallet: w.name, id: newId(), source: "chain", batch, createdAt: now, updatedAt: now });
     if (fresh.length) store.audit("import", "transaction", `Imported ${fresh.length} transactions for ${w.name} from ${w.network} (Etherscan)`);
     const days = fresh.map((t) => t.date).sort();
@@ -203,23 +214,6 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
 
   // ---------------- Integrations (previews only) ----------------
   app.get("/api/integrations", async () => integrationsPreview(B()));
-}
-
-/** Per wallet and token: the latest balance read from the network against the books at that moment. */
-function walletRows(b: Books, wallet: string) {
-  const tol = new Decimal(b.settings.reconTolerance);
-  const read = b.walletBalances.filter((x) => x.wallet === wallet);
-  const at = read[0]?.at;
-  const bookAssets = new Set(b.transactions.filter((t) => t.wallet === wallet).flatMap((t) => [t.sent?.asset, t.received?.asset, t.fee?.asset]).filter(Boolean) as string[]);
-  bookAssets.delete(b.settings.baseCurrency);
-  const assets = [...new Set([...read.map((x) => x.asset), ...(at ? bookAssets : [])])].sort();
-  return assets.map((asset) => {
-    const r = read.find((x) => x.asset === asset);
-    const books = bookQuantityAt(b, asset, wallet, at ?? new Date().toISOString());
-    if (!r) return { wallet, asset, books: books.toString(), api: null, diff: null, at: at ?? null, source: null, status: "NOT_READ" as const };
-    const diff = books.minus(r.quantity);
-    return { wallet, asset, books: books.toString(), api: r.quantity, diff: diff.toString(), at: r.at, source: r.source, status: diff.abs().lte(tol) ? ("MATCHED" as const) : ("DIFFERENCE" as const) };
-  });
 }
 
 const ASSET_KINDS = new Set(["supplied", "collateral", "lp", "staked"]);
