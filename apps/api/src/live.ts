@@ -1,6 +1,6 @@
 /**
  * Live data from public, read-only, no-key APIs. These calls run on the computer where the app
- * runs, only when you press a button (Get prices, Check on-chain, Refresh balances).
+ * runs, only when you press a button (Get prices, Balance check, Refresh balances).
  * Every answer is checked; nothing is guessed. Anything not read is reported, never shown as 0.
  */
 
@@ -20,7 +20,7 @@ export interface EvmToken {
 }
 /**
  * EVM networks: a public JSON-RPC node for balances, the chain id (for history), the native coin,
- * and the main tokens read with Check on-chain. Decimals are read from each contract, not assumed.
+ * and the main tokens read with Balance check. Decimals are read from each contract, not assumed.
  */
 export const EVM_RPC: Record<string, { url: string; symbol: string; chainId: number; tokens: EvmToken[] }> = {
   Ethereum: {
@@ -130,7 +130,7 @@ export interface ReadBalance {
 }
 
 /** Reads one wallet's current balances from its network. */
-export async function readWallet(f: Fetch, network: string, address: string): Promise<{ balances: ReadBalance[]; source: string }> {
+export async function readWallet(f: Fetch, network: string, address: string, extraTokens: EvmToken[] = []): Promise<{ balances: ReadBalance[]; source: string }> {
   const r = readable(network, address);
   if (!r.ok) throw new Error(r.why);
   if (network === "Bitcoin") {
@@ -157,7 +157,7 @@ export async function readWallet(f: Fetch, network: string, address: string): Pr
     });
     return { balances, source: "Horizon (Stellar)" };
   }
-  return readEvm(f, EVM_RPC[network]!, address);
+  return readEvm(f, EVM_RPC[network]!, address, extraTokens);
 }
 
 const BALANCE_OF = "0x70a08231";
@@ -165,42 +165,77 @@ const DECIMALS = "0x313ce567";
 const word = (hex: string) => hex.toLowerCase().replace(/^0x/, "").padStart(64, "0");
 const isHex = (v: unknown): v is string => typeof v === "string" && /^0x[0-9a-fA-F]*$/.test(v);
 
-/** Native coin plus the listed tokens, in one batched JSON-RPC request. */
-async function readEvm(f: Fetch, rpc: (typeof EVM_RPC)[string], address: string): Promise<{ balances: ReadBalance[]; source: string }> {
+/** At most this many extra token contracts (from imported history) are read per wallet. */
+export const MAX_EXTRA_TOKENS = 150;
+/** JSON-RPC requests per batch (public nodes refuse very large batches). */
+const RPC_BATCH = 40;
+
+/**
+ * Native coin plus the listed tokens and any token contracts seen in the wallet's imported
+ * history, in batched JSON-RPC requests. Several contracts with the same symbol are added up.
+ */
+async function readEvm(f: Fetch, rpc: (typeof EVM_RPC)[string], address: string, extra: EvmToken[] = []): Promise<{ balances: ReadBalance[]; source: string }> {
   const host = new URL(rpc.url).host;
+  const listed = new Set(rpc.tokens.map((t) => t.address.toLowerCase()));
+  const seen = new Set(listed);
+  const fromHistory = extra.filter((t) => {
+    const a = t.address.toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(a) || seen.has(a)) return false;
+    seen.add(a);
+    return true;
+  }).slice(0, MAX_EXTRA_TOKENS);
+  const tokens = [...rpc.tokens, ...fromHistory];
   const calls = [
     { jsonrpc: "2.0", id: 0, method: "eth_getBalance", params: [address, "latest"] },
-    ...rpc.tokens.flatMap((t, i) => [
+    ...tokens.flatMap((t, i) => [
       { jsonrpc: "2.0", id: 2 * i + 1, method: "eth_call", params: [{ to: t.address, data: BALANCE_OF + word(address) }, "latest"] },
       { jsonrpc: "2.0", id: 2 * i + 2, method: "eth_call", params: [{ to: t.address, data: DECIMALS }, "latest"] },
     ]),
   ];
-  const d = await getJson(f, rpc.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(calls) });
-  if (!Array.isArray(d)) {
-    const err = (d as { error?: { message?: string } })?.error?.message;
-    throw new Error(err ? `${host}: ${err}` : `${host} sent an answer the app doesn't understand`);
-  }
   const byId = new Map<number, unknown>();
-  for (const r of d as { id?: unknown; result?: unknown }[]) if (typeof r?.id === "number" && !("error" in r && r.error)) byId.set(r.id, r.result);
+  for (let i = 0; i < calls.length; i += RPC_BATCH) {
+    const d = await getJson(f, rpc.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(calls.slice(i, i + RPC_BATCH)) });
+    if (!Array.isArray(d)) {
+      const err = (d as { error?: { message?: string } })?.error?.message;
+      throw new Error(err ? `${host}: ${err}` : `${host} sent an answer the app doesn't understand`);
+    }
+    for (const r of d as { id?: unknown; result?: unknown }[]) if (typeof r?.id === "number" && !("error" in r && r.error)) byId.set(r.id, r.result);
+  }
   const native = byId.get(0);
   if (!isHex(native) || native === "0x") throw new Error(`${host} sent an answer the app doesn't understand`);
-  const balances: ReadBalance[] = [{ asset: rpc.symbol, quantity: fromUnits(BigInt(native), 18) }];
-  let tokensRead = 0;
-  rpc.tokens.forEach((t, i) => {
+  // The books use the symbol, so every contract with the same symbol (even one named like the
+  // native coin) is added to that symbol, just as Import history adds its transfers.
+  const totals = new Map<string, bigint>([[rpc.symbol, BigInt(native)]]);
+  const decimalsOf = new Map<string, number>([[rpc.symbol, 18]]);
+  let listedRead = 0;
+  let historyRead = 0;
+  tokens.forEach((t, i) => {
     const bal = byId.get(2 * i + 1);
     const dec = byId.get(2 * i + 2);
     // A token that didn't answer properly is left out (and said so in the source), never shown as 0.
     if (!isHex(bal) || bal.length < 3 || !isHex(dec) || dec.length < 3) return;
     const decimals = Number(BigInt(dec));
     if (decimals > 36) return;
-    tokensRead++;
-    balances.push({ asset: t.symbol, quantity: fromUnits(BigInt(bal), decimals) });
+    if (listed.has(t.address.toLowerCase())) listedRead++;
+    else historyRead++;
+    const sym = t.symbol.toUpperCase();
+    // Same symbol, different decimals: scale everything to the larger number of decimals.
+    const prev = decimalsOf.get(sym);
+    const units = BigInt(bal);
+    if (prev === undefined) {
+      decimalsOf.set(sym, decimals);
+      totals.set(sym, units);
+    } else if (decimals <= prev) totals.set(sym, totals.get(sym)! + units * 10n ** BigInt(prev - decimals));
+    else {
+      totals.set(sym, totals.get(sym)! * 10n ** BigInt(decimals - prev) + units);
+      decimalsOf.set(sym, decimals);
+    }
   });
-  const missed = rpc.tokens.length - tokensRead;
-  return {
-    balances,
-    source: `${host} (${rpc.symbol} and ${tokensRead} listed token${tokensRead === 1 ? "" : "s"}${missed ? `; ${missed} didn't answer` : ""})`,
-  };
+  const balances: ReadBalance[] = [...totals].map(([asset, units]) => ({ asset, quantity: fromUnits(units, decimalsOf.get(asset)!) }));
+  const missed = tokens.length - listedRead - historyRead;
+  const parts = [`${rpc.symbol} and ${listedRead} listed token${listedRead === 1 ? "" : "s"}`];
+  if (fromHistory.length) parts.push(`${historyRead} from imported history`);
+  return { balances, source: `${host} (${parts.join(" + ")}${missed ? `; ${missed} didn't answer` : ""})` };
 }
 
 // ---------------------------------------------------------------- Prices

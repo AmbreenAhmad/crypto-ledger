@@ -69,9 +69,9 @@ function toast(msg) {
 }
 
 // ---------- Modal and menus ----------
-function modal(title, bodyHtml, { okText = "Save", onOk, danger = false, cancelText = "Cancel", extra = "" } = {}) {
+function modal(title, bodyHtml, { okText = "Save", onOk, danger = false, cancelText = "Cancel", extra = "", wide = false } = {}) {
   const root = $("#modal-root");
-  root.innerHTML = `<div class="modal-bg"><div class="modal" role="dialog" aria-label="${esc(title)}">
+  root.innerHTML = `<div class="modal-bg"><div class="modal${wide ? " wide" : ""}" role="dialog" aria-label="${esc(title)}">
     <div class="modal-h"><h3>${esc(title)}</h3><button class="bt bt-g bt-sm" data-x>✕</button></div>
     <form id="mform">${bodyHtml}<div id="merr"></div>
     <div class="modal-f">${extra}<button type="button" class="bt bt-g" data-x>${esc(cancelText)}</button>
@@ -308,9 +308,9 @@ async function renderWallets(ct) {
     const why = !w.address && /^0x[0-9a-fA-F]{64}$/.test(w.name.trim())
       ? "The name is a transaction hash (0x + 64 characters), not a wallet address (0x + 40 characters). Press Edit and paste the wallet's address."
       : ok.why;
-    if (!ok.ok && evm) return `<div class="warn" style="font-size:12px;margin-top:6px">${esc(why)} Then Check on-chain and Import history appear here.</div>`;
+    if (!ok.ok && evm) return `<div class="warn" style="font-size:12px;margin-top:6px">${esc(why)} Then Balance check and Import history appear here.</div>`;
     if (!rows.length || !rows[0].at) return `<div class="tm" style="font-size:12px;margin-top:6px">${ok.ok ? "Balance not read yet." : esc(ok.why)}</div>`;
-    return `<div style="margin-top:6px;font-size:12px"><div class="tm">On-chain, read ${esc(dt(rows[0].at))} UTC</div>${rows.map((r) => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(r.asset)}</span><span>${r.api === null ? "—" : qty(r.api)} <span class="chip ${r.status === "MATCHED" ? "grn" : r.status === "DIFFERENCE" ? "yel" : ""}">${r.status === "MATCHED" ? "matches books" : r.status === "DIFFERENCE" ? `books ${qty(r.books)}` : "not on chain"}</span></span></div>`).join("")}</div>`;
+    return `<div style="margin-top:6px;font-size:12px"><div class="tm">Blockchain balance, read ${esc(dt(rows[0].at))} UTC</div>${rows.map((r) => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(r.asset)}</span><span>${r.api === null ? "—" : qty(r.api)} <span class="chip ${r.status === "MATCHED" ? "grn" : r.status === "DIFFERENCE" ? "yel" : ""}">${r.status === "MATCHED" ? "matches software" : r.status === "DIFFERENCE" ? `software ${qty(r.books)}` : "not read"}</span></span></div>`).join("")}</div>`;
   };
   ct.innerHTML = `<div class="ph"><div><h2>Wallet/Bank Connection Management</h2><div class="sub">${plural(ws.length, "connection")} configured</div></div>
     <div class="acts"><button class="bt bt-g" id="w-sync" title="Read the current balance of every wallet that has an address, from public network APIs">⟳ Refresh balances</button><button class="bt bt-g" id="w-imp">⬆ Import transactions CSV</button><button class="bt" id="w-add">+ Add Connection</button></div></div>
@@ -322,7 +322,7 @@ async function renderWallets(ct) {
           <span>Transactions</span><span>${(counts[w.name] || 0).toLocaleString()}</span></div>
         ${onChain(w)}
         ${dates(w)}
-        <div class="acts"><button class="bt bt-g bt-sm" data-tx="${esc(w.name)}">View transactions</button>${bal.readable[w.id].ok ? `<button class="bt bt-g bt-sm" data-chk="${esc(w.id)}">Check on-chain</button>` : ""}${bal.readable[w.id].ok && bal.evmNetworks.includes(w.network) ? `<button class="bt bt-g bt-sm" data-hist="${esc(w.id)}" title="Bring in this wallet's transactions from the blockchain">Import history</button>` : ""}<button class="bt bt-g bt-sm" data-edit="${esc(w.id)}">Edit</button><button class="bt bt-g bt-sm" data-del="${esc(w.id)}">Delete</button></div>
+        <div class="acts"><button class="bt bt-g bt-sm" data-tx="${esc(w.name)}">View transactions</button>${bal.readable[w.id].ok ? `<button class="bt bt-g bt-sm" data-chk="${esc(w.id)}" title="Compare the blockchain's balance with the software's balance, token by token">Balance check</button>` : ""}${bal.readable[w.id].ok && bal.evmNetworks.includes(w.network) ? `<button class="bt bt-g bt-sm" data-hist="${esc(w.id)}" title="Bring in this wallet's transactions from the blockchain">Import history</button>` : ""}<button class="bt bt-g bt-sm" data-edit="${esc(w.id)}">Edit</button><button class="bt bt-g bt-sm" data-del="${esc(w.id)}">Delete</button></div>
       </div>`).join("")}</div>`
       : `<div class="card empty"><h3>No connections yet</h3><p>Add each wallet, exchange account or bank account you hold crypto or cash in.<br>Importing a transactions CSV also adds the wallets it names.</p>
         <button class="bt" id="w-add2">+ Add Connection</button></div>`}`;
@@ -330,19 +330,7 @@ async function renderWallets(ct) {
   $("#w-imp").onclick = importTransactionsCsv;
   $("#w-sync").onclick = () => refreshBalances($("#w-sync"));
   ct.querySelectorAll("[data-hist]").forEach((b) => (b.onclick = () => importHistory(ws.find((w) => w.id === b.dataset.hist), b)));
-  ct.querySelectorAll("[data-chk]").forEach((b) => (b.onclick = async () => {
-    b.disabled = true;
-    b.textContent = "Reading…";
-    try {
-      const r = await api("POST", `/api/wallets/${b.dataset.chk}/check`);
-      toast(`${r.wallet}: ${r.rows.filter((x) => x.status === "MATCHED").length} of ${r.rows.length} balances match the books`);
-      refresh();
-    } catch (e) {
-      toast(e.message);
-      b.disabled = false;
-      b.textContent = "Check on-chain";
-    }
-  }));
+  ct.querySelectorAll("[data-chk]").forEach((b) => (b.onclick = () => balanceCheck(ws.find((w) => w.id === b.dataset.chk), b)));
   if ($("#w-add2")) $("#w-add2").onclick = () => showWalletForm();
   ct.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () => showWalletForm(ws.find((w) => w.id === b.dataset.edit))));
   ct.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => deleteWallet(ws.find((w) => w.id === b.dataset.del), counts)));
@@ -383,6 +371,98 @@ function deleteWallet(w, counts) {
       refresh();
     },
   });
+}
+
+// ---------- Balance check (blockchain against software) ----------
+const VERDICT = {
+  MATCHED: ["grn", "✓ Correct"],
+  MISSING_IN: ["red", "Software too low"],
+  MISSING_OUT: ["red", "Software too high"],
+  NOT_READ: ["", "Can't read"],
+};
+async function balanceCheck(w, btn) {
+  const label = btn?.textContent;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Reading…";
+  }
+  let readError = null;
+  try {
+    await api("POST", `/api/wallets/${w.id}/check`);
+  } catch (e) {
+    readError = e.message;
+  }
+  let d;
+  try {
+    d = await api("GET", `/api/wallets/${w.id}/compare`);
+  } catch (e) {
+    toast(e.message);
+    return;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  }
+  // Redraw the card with the new reading first (redrawing closes any open window).
+  if (!readError) await refresh();
+  showBalanceCheck(w, d, readError);
+}
+function showBalanceCheck(w, d, readError) {
+  const hints = (t) => {
+    const out = [];
+    const a = esc(t.asset);
+    if (t.verdict === "MISSING_IN") {
+      out.push(`The software shows <b>${qty(t.gap)} ${a} less</b> than the wallet really holds. Transactions that brought ${a} in (deposits, buys, swaps, rewards) are missing from the books.`);
+      if (d.canImportHistory) out.push(`Press <b>Import history</b> and pick an earlier <b>From</b> date (or leave it empty) to bring in what's missing.`);
+    }
+    if (t.verdict === "MISSING_OUT") {
+      out.push(`The software shows <b>${qty(t.gap)} ${a} more</b> than the wallet really holds. Transactions that took ${a} out (sends, sells, swaps, fees) are missing, or a transaction was added twice.`);
+    }
+    if (t.firstNegative) {
+      const f = t.firstNegative;
+      out.push(`⚠ In the software, the ${a} balance first went <b>below zero on ${esc(fmtDay(f.date))}</b>${f.txHash ? ` (transaction <span class="mono">${esc(short(f.txHash, 8))}</span>)` : ""}: more ${a} left than had come in. Something that brought ${a} in on or before that day is missing.${t.negatives > 1 ? ` The balance was below zero after ${plural(t.negatives, "transaction")}.` : ""}`);
+    }
+    if (t.duplicates) out.push(`${plural(t.duplicates, "transaction")} with ${a} look added twice (same transaction hash and amounts). Check them on Transactions.`);
+    if (t.verdict === "NOT_READ")
+      out.push(d.canImportHistory
+        ? `The app couldn't read ${a} from the blockchain. It reads the coin, the main tokens, and tokens seen in <b>Import history</b>. Run Import history, then check again, or compare it by hand on a block explorer.`
+        : `The app can't read ${a} on ${esc(d.network)}. Compare it by hand on a block explorer.`);
+    if (t.verdict !== "MATCHED" && t.transactions) out.push(`<span class="tm">The software has ${plural(t.transactions, `${a} transaction`)}, from ${esc(fmtDay(t.first))} to ${esc(fmtDay(t.last))}.</span>`);
+    if (t.verdict !== "MATCHED" && !t.transactions) out.push(`<span class="tm">The software has no ${a} transactions in this wallet.</span>`);
+    return out;
+  };
+  const s = d.summary;
+  const head = readError
+    ? `<div class="err-box">The blockchain could not be read just now: ${esc(readError)}${d.readAt ? `<br>Showing the last reading, from ${esc(dt(d.readAt))} UTC.` : ""}</div>`
+    : "";
+  const verdictLine = !d.readAt ? ""
+    : s.different ? `<p class="neg"><b>${plural(s.different, "token")} ${s.different === 1 ? "doesn't" : "don't"} match.</b> The blockchain balance is the correct one; the software is missing transactions for ${s.different === 1 ? "it" : "them"}.</p>`
+    : s.matched ? `<p class="pos"><b>✓ The software matches the blockchain${s.notRead ? ` for every token that could be read` : ""}.</b> The balances are correct.</p>` : "";
+  const body = `${head}
+    <p class="tm" style="margin-top:0">The <b>blockchain</b> balance is what the wallet really holds right now, read from ${esc(d.network)}'s public API. The <b>software</b> balance is worked out from the transactions in your books for this wallet. If they match, your books are complete. If not, the blockchain is right and the books are missing something.</p>
+    ${verdictLine}
+    ${d.tokens.length ? `<div class="tw"><table><thead><tr><th>Token</th><th class="r">Blockchain (API)</th><th class="r">Software (books)</th><th class="r">Difference</th><th>Result</th></tr></thead><tbody>
+      ${d.tokens.map((t) => {
+        const h = hints(t);
+        return `<tr><td><b>${esc(t.asset)}</b></td><td class="r">${qty(t.blockchain)}</td><td class="r">${qty(t.software)}</td>
+          <td class="r ${t.difference !== null && num(t.difference) ? "neg" : "tm"}">${t.difference === null ? "—" : (num(t.difference) > 0 ? "+" : "") + qty(t.difference)}</td>
+          <td><span class="chip ${VERDICT[t.verdict][0]}">${VERDICT[t.verdict][1]}</span></td></tr>
+          ${h.length ? `<tr class="bc-hint"><td colspan="5">${h.map((x) => `<div>${x}</div>`).join("")}</td></tr>` : ""}`;
+      }).join("")}
+    </tbody></table></div>
+    <p class="tm" style="font-size:12px">Difference = software − blockchain. Read ${d.readAt ? `${esc(dt(d.readAt))} UTC` : "never"}${d.source ? ` from ${esc(d.source)}` : ""}. The software balance counts transactions up to that moment. Differences up to ${esc(d.tolerance)} count as a match (Settings).</p>`
+    : `<div class="empty">${d.readable.ok ? "Nothing read yet." : esc(d.readable.why)}</div>`}
+    ${d.range.transactions ? `<p class="tm" style="font-size:12px">All transactions in the software for this wallet: ${plural(d.range.transactions, "transaction")}, from ${esc(fmtDay(d.range.first))} to ${esc(fmtDay(d.range.last))}.</p>` : `<p class="tm" style="font-size:12px">The software has no transactions for this wallet yet.</p>`}`;
+  const extra = `${d.canImportHistory && d.readable.ok ? `<button type="button" class="bt bt-g" data-bc="hist">Import history</button>` : ""}<button type="button" class="bt bt-g" data-bc="tx">View transactions</button><button type="button" class="bt bt-g" data-bc="again">⟳ Read again</button>`;
+  const m = modal(`Balance check: ${w.name}`, body, { cancelText: "Close", extra, wide: true });
+  const on = (k, fn) => {
+    const b = m.root.querySelector(`[data-bc="${k}"]`);
+    if (b) b.onclick = fn;
+  };
+  on("again", (e) => balanceCheck(w, e.currentTarget));
+  on("tx", () => (closeModal(), (S.tx.wallet = w.name), (S.tx.tab = "all"), go("transactions")));
+  on("hist", () => (closeModal(), importHistory(w, $(`[data-hist="${w.id}"]`) || document.createElement("button"))));
 }
 
 // ---------- Imports ----------
@@ -1449,7 +1529,7 @@ const HELP = [
   ["The pages", [
     ["Overview and Manage", `<ul>
       <li><b>Dashboard:</b> portfolio value, realized P&L, transactions, fees, holdings by asset or wallet, tax summary, system status.</li>
-      <li><b>Wallet/Bank Connection:</b> your wallets and accounts. "Check on-chain" reads a wallet's real balance (Bitcoin, Stellar, Ethereum-type networks, including main tokens) when it has an address. "Import history" brings in an EVM wallet's transactions.</li>
+      <li><b>Wallet/Bank Connection:</b> your wallets and accounts. "Balance check" reads a wallet's real balance from the blockchain (Bitcoin, Stellar, Ethereum-type networks, including main tokens and tokens seen in imported history) and puts it next to the balance the software works out from your transactions, token by token, so you can see which tokens are missing transactions. "Import history" brings in an EVM wallet's transactions.</li>
       <li><b>Transactions:</b> every transaction, with tabs, search and filters. Click a row for details; tick rows to categorise, set a contact or label, or delete many at once.</li>
       <li><b>Contacts</b> and <b>Categories</b> (your chart of accounts).</li></ul>`],
     ["Reports and Accounting", `<ul>
@@ -1477,7 +1557,8 @@ const HELP = [
       <li>Press <b>Import history</b> on its card. The first time, it asks for a free Etherscan API key and shows how to get one.</li>
       <li>Choose the <b>From</b> and <b>To</b> dates you want to bring in (leave one empty for no limit), then press Import. Transactions already in your books are skipped.</li>
       <li>Then press <b>Get prices</b> on Prices and review the new transactions.</li></ol>
-      <p>It reads coin transactions, coins sent by contracts (internal transfers) and token transfers (ERC-20). NFTs are not read. Etherscan's free plan doesn't cover every network (for example Base, BNB Smart Chain and Avalanche need a paid plan); for those, import a CSV. Running it again only adds what's new. <b>Check on-chain</b> needs no key: it reads the coin and the main tokens (USDC, USDT, DAI, WETH, WBTC where they exist).</p>`],
+      <p>It reads coin transactions, coins sent by contracts (internal transfers) and token transfers (ERC-20). NFTs are not read. Etherscan's free plan doesn't cover every network (for example Base, BNB Smart Chain and Avalanche need a paid plan); for those, import a CSV. Running it again only adds what's new. <b>Balance check</b> needs no key: it reads the coin, the main tokens (USDC, USDT, DAI, WETH, WBTC where they exist) and every token Import history has seen in the wallet.</p>`],
+    ["Which balance is correct: the blockchain or the software?", `<p>The blockchain. It is what the wallet really holds. The software works its balance out from the transactions in your books, so when the two differ, the books are missing something. On <a href="#wallets">Wallet/Bank Connection</a>, press <b>Balance check</b> on a wallet: it shows both balances side by side for every token, the difference, and where to look. "Software too low" means incoming transactions are missing; "Software too high" means outgoing transactions or fees are missing, or one was added twice. It also shows the day the software's balance first went below zero, which is usually just after the missing transaction.</p>`],
     ["Why does a transaction say \"price needed\"?", `<p>Its value in dollars isn't known. Press "Get prices" on <a href="#prices">Prices</a>, import a prices CSV, or type the value on the transaction.</p>`],
     ["Where do prices come from? (Coinbase or CoinMarketCap)", `<p>On <a href="#prices">Prices</a>, pick the source next to <b>Get prices</b>:</p>
       <ul><li><b>Coinbase</b>: daily closing prices from Coinbase Exchange, no key needed, back many years, but only for coins Coinbase trades.</li>
@@ -1492,7 +1573,7 @@ const HELP = [
     ["How do I get the newest version?", `<p>Stop the app (Ctrl+C), then in PowerShell run these one at a time:</p>
       <pre>cd $HOME\\Documents\\crypto-ledger</pre><pre>git checkout main</pre><pre>git pull</pre><pre>pnpm install</pre><pre>pnpm api</pre>
       <p>Then open http://localhost:3000.</p>`],
-    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Check on-chain", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Etherscan, CoinMarketCap), and only when you press them. They receive the asset names or the wallet address (and your Etherscan or CoinMarketCap key), nothing else.</p>`],
+    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Balance check", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Etherscan, CoinMarketCap), and only when you press them. They receive the asset names or the wallet address (and your Etherscan or CoinMarketCap key), nothing else.</p>`],
     ["I made a mistake. Can I undo it?", `<p>Edit or delete the transaction; the Audit Trail keeps a record. After a restore, Database → Undo restore puts the books back. Keeping regular backups is the safest way.</p>`],
   ]],
 ];
