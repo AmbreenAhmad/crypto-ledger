@@ -12,7 +12,9 @@ import {
   journalReport,
   parseRange,
   parseScope,
+  processedDataReport,
   profitAndLoss,
+  rawDataReport,
   reportCsv,
   taxEngine,
   trialBalanceLedger,
@@ -321,6 +323,8 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
     trial: (q) => trialBalanceLedger(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
     journal: (q) => journalReport(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
     categories: () => categorizedReport(B()),
+    "raw-data": (q) => rawDataReport(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
+    "processed-data": (q) => processedDataReport(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
   };
   const sendCsv = (reply: import("fastify").FastifyReply, name: string, csv: string) =>
     reply.type("text/csv").header("content-disposition", `attachment; filename="${name}.csv"`).send(csv);

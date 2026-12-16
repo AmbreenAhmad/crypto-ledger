@@ -363,6 +363,124 @@ export function categorizedReport(books: Books) {
   };
 }
 
+// ---------------------------------------------------------------- Raw Data / Processed Data
+/** Transactions saved in the books that fall in the scope and period, oldest first. */
+function scopedStored(books: Books, sc: Scope, r: Range) {
+  return [...books.transactions]
+    .filter((t) => {
+      const d = new Date(t.date);
+      if (!inRange(d, r)) return false;
+      if (sc.kind === "wallet") return t.wallet === sc.wallet;
+      if (sc.kind === "asset") return [t.sent?.asset, t.received?.asset, t.fee?.asset].includes(sc.asset);
+      return true;
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+}
+
+const SOURCE_NAMES: Record<string, string> = { csv: "CSV import", chain: "Blockchain import", manual: "Typed in" };
+
+/**
+ * Raw Data: every transaction exactly as it was imported or typed in. No classification,
+ * prices, categories or matching: the fields the books saved, untouched.
+ */
+export function rawDataReport(books: Books, sc: Scope, r: Range) {
+  const list = scopedStored(books, sc, r);
+  const bySource = new Map<string, number>();
+  for (const t of list) bySource.set(t.source, (bySource.get(t.source) ?? 0) + 1);
+  return {
+    title: "Raw Data",
+    scope: scopeName(sc), from: ymd(r.from), to: ymd(r.to),
+    tiles: {
+      transactions: list.length,
+      wallets: new Set(list.map((t) => t.wallet)).size,
+      batches: new Set(list.map((t) => t.batch).filter(Boolean)).size,
+      sources: [...bySource].map(([k, n]) => ({ source: SOURCE_NAMES[k] ?? k, count: n })),
+    },
+    rows: list.map((t) => ({
+      id: t.id,
+      date: t.date,
+      wallet: t.wallet,
+      source: SOURCE_NAMES[t.source] ?? t.source,
+      batch: t.batch ?? null,
+      txHash: t.txHash ?? null,
+      description: t.description ?? null,
+      sent: t.sent ?? null,
+      received: t.received ?? null,
+      fee: t.fee ?? null,
+      value: t.value ?? null,
+      label: t.label ?? null,
+      addedAt: t.createdAt,
+      editedAt: t.updatedAt && t.updatedAt !== t.createdAt ? t.updatedAt : null,
+    })),
+  };
+}
+
+/**
+ * Processed Data: the same transactions after the engine has worked on them: type, transfer
+ * matching, category, contact, USD price and value, cost basis, gain or loss, and warnings.
+ */
+export function processedDataReport(books: Books, sc: Scope, r: Range) {
+  const c = compute(books);
+  const ids = new Set(scopedStored(books, sc, r).map((t) => t.id));
+  const rows = transactionRows(books, c).filter((x) => ids.has(x.id));
+  const acc = new Map(books.accounts.map((a) => [a.code, a.name]));
+  const con = new Map(books.contacts.map((x) => [x.id, x.name]));
+  type G = { proceeds: Decimal; cost: Decimal; gain: Decimal; terms: Set<string>; missing: boolean };
+  const disp = new Map<string, G>();
+  for (const x of c.result.disposals) {
+    // A matched transfer is one merged record "out+in": its fee disposal belongs to the sending side only.
+    const parts = x.txId.split("+");
+    const id = parts.find((p) => c.transferIds.get(p) === "out") ?? parts[0]!;
+    const g = disp.get(id) ?? { proceeds: ZERO, cost: ZERO, gain: ZERO, terms: new Set<string>(), missing: false };
+    g.proceeds = g.proceeds.plus(x.proceeds);
+    g.cost = g.cost.plus(x.costBasis);
+    g.gain = g.gain.plus(x.gain);
+    g.terms.add(x.term);
+    g.missing ||= x.missingBasis;
+    disp.set(id, g);
+  }
+  const out = rows.map((x) => {
+    const g = disp.get(x.id);
+    return {
+      id: x.id,
+      date: x.date,
+      wallet: x.wallet,
+      type: x.type,
+      category: x.category ? `${x.category} ${acc.get(x.category) ?? ""}`.trim() : null,
+      contact: x.contactId ? con.get(x.contactId) ?? "(deleted contact)" : null,
+      asset: x.asset,
+      sent: x.sent,
+      received: x.received,
+      fee: x.fee,
+      price: x.price,
+      value: x.value,
+      feeValue: x.feeValue,
+      proceeds: g ? s(g.proceeds) : null,
+      costBasis: g ? s(g.cost) : null,
+      gain: g ? s(g.gain) : null,
+      term: g ? [...g.terms].join(" + ") : null,
+      runningBalance: x.runningBalance,
+      status: x.status,
+      warnings: [...x.warnings, ...(g?.missing ? ["Not enough earlier purchases: a zero cost basis was assumed"] : [])],
+    };
+  });
+  const total = (pick: (o: (typeof out)[number]) => string | null) => s(sum(out.map(pick).filter((v): v is string => !!v).map((v) => new Decimal(v))));
+  return {
+    title: "Processed Data",
+    scope: scopeName(sc), from: ymd(r.from), to: ymd(r.to),
+    tiles: {
+      transactions: out.length,
+      value: total((o) => o.value),
+      gain: total((o) => o.gain),
+      costBasis: total((o) => o.costBasis),
+      priceNeeded: out.filter((o) => o.status.priceNeeded).length,
+      uncategorized: out.filter((o) => !o.status.categorized).length,
+      review: out.filter((o) => o.status.review).length,
+    },
+    rows: out,
+  };
+}
+
 // ---------------------------------------------------------------- Tax Engine
 export function taxEngine(books: Books, method: CostBasisMethod, year?: number) {
   const c = compute(books, method);
@@ -458,6 +576,16 @@ export function reportCsv(name: string, data: ReturnType<typeof balanceReport> |
       return toCsv(["Category", "Date", "Type", "Wallet", "Asset", "Sent", "Received", "Value", "Description"],
         d.byCategory.flatMap((g: any) => g.rows.map((r: any) => [g.name, r.date.slice(0, 10), r.type, r.wallet, r.asset,
           r.sent ? `${r.sent.amount} ${r.sent.asset}` : "", r.received ? `${r.received.amount} ${r.received.asset}` : "", r.value, r.description])));
+    case "raw-data":
+      return toCsv(["Date", "Wallet", "Source", "Import batch", "Transaction hash", "Description", "Sent amount", "Sent asset", "Received amount", "Received asset", "Fee amount", "Fee asset", "Value as imported", "Label", "Added at", "Edited at"],
+        d.rows.map((x: any) => [x.date, x.wallet, x.source, x.batch, x.txHash, x.description, x.sent?.amount, x.sent?.asset, x.received?.amount, x.received?.asset,
+          x.fee?.amount, x.fee?.asset, x.value, x.label, x.addedAt, x.editedAt]));
+    case "processed-data":
+      return toCsv(["Date", "Wallet", "Type", "Category", "Contact", "Asset", "Sent", "Received", "Fee", "Price (USD)", "Value (USD)", "Fee value (USD)",
+        "Proceeds (USD)", "Cost basis (USD)", "Gain or loss (USD)", "Term", "Running balance", "Warnings"],
+        d.rows.map((x: any) => [x.date, x.wallet, x.type, x.category, x.contact, x.asset, x.sent ? `${x.sent.amount} ${x.sent.asset}` : "",
+          x.received ? `${x.received.amount} ${x.received.asset}` : "", x.fee ? `${x.fee.amount} ${x.fee.asset}` : "", x.price, x.value, x.feeValue,
+          x.proceeds, x.costBasis, x.gain, x.term, x.runningBalance, x.warnings.join("; ")]));
     case "disposals":
       return toCsv(["Description", "Date acquired", "Date sold", "Proceeds", "Cost basis", "Gain or loss", "Term", "Holding days", "Wallet", "Missing basis"],
         d.disposals.map((x: any) => [`${x.quantity} ${x.asset}`, x.acquired.slice(0, 10), x.date.slice(0, 10), m2(x.proceeds), m2(x.costBasis), m2(x.gain), x.term, x.holdDays, x.wallet, x.missingBasis ? "yes" : ""]));

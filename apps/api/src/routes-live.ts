@@ -321,7 +321,7 @@ function integrationsPreview(b: Books) {
     ["POST", "/api/transactions/import", "Import the transaction CSV template (text/csv)"],
     ["POST", "/api/transactions/bulk", "Categorize, set contact or label, delete selected"],
     ["GET/POST/PUT/DELETE", "/api/contacts, /api/accounts", "Contacts and chart of accounts"],
-    ["GET", "/api/reports/{balance|balance-sheet|pnl|trial|journal|categories}", "Reports; add format=csv to download"],
+    ["GET", "/api/reports/{balance|balance-sheet|pnl|trial|journal|categories|raw-data|processed-data}", "Reports; add format=csv to download"],
     ["GET", "/api/tax", "Tax engine (method, year; csv=disposals|lots)"],
     ["GET", "/api/journal", "Journal entries"],
     ["GET/POST", "/api/recon, /api/recon/balances, /api/recon/run", "Reconciliation"],
