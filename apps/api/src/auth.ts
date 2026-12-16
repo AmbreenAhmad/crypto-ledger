@@ -129,11 +129,11 @@ const clearCookie = (reply: FastifyReply) => reply.header("set-cookie", `${COOKI
 const Name = z.string().trim().min(1, "Enter a name").max(40, "Use at most 40 characters");
 const Password = z.string().min(8, "Use at least 8 characters for the password").max(200);
 
-/** Paths anyone may open: the sign-in page itself and what it needs. */
-const OPEN = new Set(["/signin", "/signin.js", "/theme.css", "/health", "/api/auth/status", "/api/auth/setup", "/api/auth/signin"]);
-const PAGES = new Set(["/", "/app", "/classic", "/wallets"]);
+/** Paths anyone may open: the Home page (which holds the sign-in panel) and what it needs. */
+const OPEN = new Set(["/", "/signin", "/signin.js", "/theme.css", "/health", "/api/auth/status", "/api/auth/setup", "/api/auth/signin"]);
+const PAGES = new Set(["/app", "/classic", "/wallets"]);
 
-export function registerAuth(app: FastifyInstance, auth: Auth, store: BookStore, signinHtml: string, signinJs: string) {
+export function registerAuth(app: FastifyInstance, auth: Auth, store: BookStore, signinJs: string) {
   app.addHook("onRequest", async (req, reply) => {
     const path = req.url.split("?")[0]!;
     if (OPEN.has(path)) return;
@@ -142,11 +142,12 @@ export function registerAuth(app: FastifyInstance, auth: Auth, store: BookStore,
       store.actor = name;
       return;
     }
-    if (req.method === "GET" && PAGES.has(path)) return reply.redirect("/signin");
+    if (req.method === "GET" && PAGES.has(path)) return reply.redirect("/#signin");
     return reply.status(401).send({ error: "Please sign in again", signIn: true });
   });
 
-  app.get("/signin", async (_req, reply) => reply.type("text/html; charset=utf-8").send(signinHtml));
+  // The sign-in form is a panel on the Home page; old links to /signin go there.
+  app.get("/signin", async (_req, reply) => reply.redirect("/#signin"));
   app.get("/signin.js", async (_req, reply) => reply.type("text/javascript; charset=utf-8").send(signinJs));
   app.get("/api/auth/status", async (req) => ({ setup: auth.needsSetup, user: auth.who(readCookie(req)) }));
 

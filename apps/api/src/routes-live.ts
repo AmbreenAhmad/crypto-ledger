@@ -91,6 +91,19 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     if (!w) throw new HttpError(404, "Connection not found");
     return { ...balanceCheck(B(), w.name), network: w.network, address: w.address, readable: readable(w.network, w.address), canImportHistory: w.network in EVM_RPC };
   });
+  // Balance check for every wallet at once, for the Dashboard (no network call: uses the last reading).
+  app.get("/api/balance-check", async () => {
+    const wallets = B().wallets.map((w) => {
+      const c = balanceCheck(B(), w.name);
+      return { id: w.id, name: w.name, network: w.network, readable: readable(w.network, w.address), readAt: c.readAt, summary: c.summary, tokens: c.tokens.map((t) => ({ asset: t.asset, blockchain: t.blockchain, software: t.software, difference: t.difference, verdict: t.verdict })) };
+    });
+    const sum = (k: "matched" | "different" | "notRead") => wallets.reduce((n, w) => n + w.summary[k], 0);
+    return {
+      wallets,
+      totals: { matched: sum("matched"), different: sum("different"), notRead: sum("notRead"), checked: wallets.filter((w) => w.readAt).length, checkable: wallets.filter((w) => w.readable.ok).length },
+      tolerance: B().settings.reconTolerance,
+    };
+  });
   app.post("/api/wallets/refresh", async () => {
     const out: { wallet: string; ok: boolean; error?: string; skipped?: string }[] = [];
     for (const w of B().wallets) {
@@ -302,6 +315,7 @@ function integrationsPreview(b: Books) {
   const api = [
     ["GET", "/api/state", "Settings, wallets, contacts, accounts and the Left to close counts"],
     ["GET", "/api/dashboard", "Dashboard tiles, holdings, distribution, tax summary"],
+    ["GET", "/api/balance-check", "Balance check for every wallet: blockchain against software, per token (last reading)"],
     ["GET/POST/PUT/DELETE", "/api/wallets", "Wallet and bank connections"],
     ["GET/POST/PUT", "/api/transactions", "Transactions (with type, running balance, price, value)"],
     ["POST", "/api/transactions/import", "Import the transaction CSV template (text/csv)"],

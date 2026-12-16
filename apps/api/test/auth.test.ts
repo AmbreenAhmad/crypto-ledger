@@ -14,15 +14,18 @@ const cookieOf = (r: { headers: Record<string, unknown> }) => String(r.headers["
 describe("Sign-in", () => {
   it("asks for sign-in before any page or data, and creates the sign-in once", async () => {
     const { app, usersFile } = setupApp();
-    // Pages redirect to the sign-in page; data answers 401.
-    for (const url of ["/", "/app", "/classic"]) {
+    // Home is open to everyone (it holds the sign-in panel); other pages go there; data answers 401.
+    const home = await app.inject({ url: "/" });
+    expect(home.statusCode).toBe(200);
+    expect(home.body).toContain('id="signin"');
+    for (const url of ["/app", "/classic", "/signin"]) {
       const r = await app.inject({ url });
       expect(r.statusCode).toBe(302);
-      expect(r.headers.location).toBe("/signin");
+      expect(r.headers.location).toBe("/#signin");
     }
+    expect((await app.inject({ url: "/signin.js" })).statusCode).toBe(200);
     for (const [method, url] of [["GET", "/api/state"], ["POST", "/api/sample"], ["GET", "/reports/summary"], ["GET", "/app.js"]] as const)
       expect((await app.inject({ method, url })).statusCode).toBe(401);
-    expect((await app.inject({ url: "/signin" })).statusCode).toBe(200);
     expect((await app.inject({ url: "/api/auth/status" })).json()).toEqual({ setup: true, user: null });
 
     expect((await app.inject({ method: "POST", url: "/api/auth/setup", payload: { name: "Ambreen", password: "short" } })).statusCode).toBe(400);

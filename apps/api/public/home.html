@@ -38,15 +38,31 @@
   .pages a:hover { color: var(--pink-100); }
   .trust { display: flex; gap: 18px; align-items: flex-start; }
   .trust p { margin: 0; color: var(--muted); }
+  /* Home page content on the left, sign-in panel on the right. */
+  main.home { max-width: 1380px; display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 40px; align-items: start; }
+  .side { position: sticky; top: 24px; }
+  .side .card { padding: 26px; }
+  .side h2 { font-size: 24px; margin: 0 0 6px; }
+  .side p.sub { color: var(--muted); margin: 0 0 16px; font-size: 14.5px; }
+  .side label { display: block; margin: 12px 0 6px; }
+  .side input { width: 100%; box-sizing: border-box; }
+  .side button { width: 100%; margin-top: 18px; }
+  .side .err { color: var(--loss); min-height: 20px; margin-top: 10px; font-size: 14px; }
+  .side .note { font-size: 13px; color: var(--muted); margin-top: 12px; }
+  .side .signed-in .ico { margin-bottom: 12px; }
+  .side .signed-in a { text-decoration: none; }
+  .side .signed-in button + button, .side .signed-in a + a button { margin-top: 10px; }
+  @media (max-width: 980px) { main.home { grid-template-columns: 1fr; } .side { position: static; order: -1; max-width: 480px; } }
 </style>
 </head>
 <body>
 <header>
   <a class="brand" href="/"><div class="logo"></div>Crypto Ledger</a>
   <nav><a href="/" class="active">Home</a><a href="/app#dashboard">Dashboard</a><a href="/app#transactions">Transactions</a><a href="/app#reports">Reports</a><a href="/app#help">Help</a>
-    <span class="who" id="who"></span><button class="link" id="signout">Sign out</button></nav>
+    <span class="who" id="who" style="display:none"></span><button class="link" id="signout" style="display:none">Sign out</button></nav>
 </header>
-<main>
+<main class="home">
+ <div class="content">
   <section class="hero reveal">
     <div class="kicker">Digital asset subledger</div>
     <div class="name"><span>Crypto Ledger</span></div>
@@ -119,26 +135,36 @@
     <div class="card trust"><div class="ico">🛡️</div><div><h3 style="margin:0 0 6px">Your data stays with you</h3>
       <p>Crypto Ledger runs on your own computer. Nothing is uploaded. It only contacts public price and blockchain services when you press "Get prices", "Balance check" or "Import history".</p></div></div>
   </section>
+ </div>
+
+ <aside class="side reveal d1" id="signin">
+  <form id="f" class="card" novalidate>
+    <h2 id="h">Sign in</h2>
+    <p class="sub" id="sub">Sign in to open your books.</p>
+    <label for="name">Name</label>
+    <input id="name" name="name" autocomplete="username" maxlength="40" required />
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required />
+    <div id="again-wrap" hidden>
+      <label for="again">Password again</label>
+      <input id="again" type="password" autocomplete="new-password" />
+    </div>
+    <button id="go" type="submit"><span class="spinner"></span><span id="go-t">Sign in</span></button>
+    <div id="err" class="err" role="alert"></div>
+    <div id="note" class="note">Forgot the password? See "Forgot my password" in Help, or ask the person who set up this computer.</div>
+  </form>
+  <div class="card signed-in" id="in" hidden>
+    <div class="ico">✅</div>
+    <h2>Signed in</h2>
+    <p class="sub" id="in-sub"></p>
+    <a href="/app#dashboard"><button>Open the Dashboard</button></a>
+    <a href="/app#wallets"><button class="ghost">Wallet/Bank Connection</button></a>
+    <button class="ghost" id="signout2">Sign out</button>
+  </div>
+ </aside>
 </main>
 <footer>Crypto Ledger · Digital asset subledger.</footer>
 
-<script>
-  // Old links such as /#prices now live under /app.
-  if (location.hash.length > 1) location.replace("/app" + location.hash);
-  const $ = (id) => document.getElementById(id);
-  $("signout").onclick = async () => {
-    await fetch("/api/auth/signout", { method: "POST" });
-    location.replace("/signin");
-  };
-  fetch("/api/auth/status").then((r) => (r.ok ? r.json() : {})).then((s) => {
-    if (s.user) {
-      $("who").textContent = s.user;
-      $("welcome").textContent = `Welcome back, ${s.user}.`;
-    } else {
-      $("who").hidden = true;
-      $("signout").hidden = true;
-    }
-  }).catch(() => {});
-</script>
+<script src="/signin.js"></script>
 </body>
 </html>

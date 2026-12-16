@@ -1,22 +1,71 @@
-// Sign-in page: creates the sign-in on first visit, otherwise signs in. Then opens the Home page.
+// Home page: the sign-in panel on the right. It creates the sign-in on first visit, otherwise signs in.
+// Once signed in, the panel shows who is signed in, with links into the app and Sign out.
 "use strict";
 const $ = (id) => document.getElementById(id);
 let setup = false;
 
-(async () => {
-  const s = await fetch("/api/auth/status").then((r) => r.json());
-  if (s.user) return location.replace("/");
-  setup = s.setup;
-  if (setup) {
-    $("h").textContent = "Create your sign-in";
-    $("sub").textContent = "First time here: choose a name and a password. You'll use them every time you open the app.";
-    $("password").autocomplete = "new-password";
-    $("again-wrap").hidden = false;
-    $("go-t").textContent = "Create and open";
-    $("note").textContent = "The password is never stored, only a scrambled check of it. Write it down somewhere safe: it can't be read back.";
+// Old links such as /#prices now live under /app (#signin is this panel).
+if (location.hash.length > 1 && location.hash !== "#signin") location.replace("/app" + location.hash);
+
+function showSignedIn(user) {
+  $("f").hidden = true;
+  $("in").hidden = false;
+  if (user) {
+    $("in-sub").textContent = `Welcome back, ${user}. Your books are open.`;
+    $("welcome").textContent = `Welcome back, ${user}.`;
+    $("who").textContent = user;
+    show("who", true);
+    show("signout", true);
+  } else {
+    // This copy of the app runs without a sign-in.
+    $("in").querySelector("h2").textContent = "Your books";
+    $("in-sub").textContent = "Open the app to see your figures.";
+    show("signout2", false);
   }
-  $("name").focus();
-})();
+}
+
+const show = (id, on) => ($(id).style.display = on ? "" : "none");
+
+function showForm(isSetup) {
+  setup = isSetup;
+  $("in").hidden = true;
+  $("f").hidden = false;
+  show("who", false);
+  show("signout", false);
+  $("welcome").textContent = "";
+  $("h").textContent = setup ? "Create your sign-in" : "Sign in";
+  $("sub").textContent = setup
+    ? "First time here: choose a name and a password. You'll use them every time you open the app."
+    : "Sign in to open your books.";
+  $("password").autocomplete = setup ? "new-password" : "current-password";
+  $("again-wrap").hidden = !setup;
+  $("go-t").textContent = setup ? "Create and open" : "Sign in";
+  $("note").textContent = setup
+    ? "The password is never stored, only a scrambled check of it. Write it down somewhere safe: it can't be read back."
+    : 'Forgot the password? See "Forgot my password" in Help, or ask the person who set up this computer.';
+}
+
+async function load() {
+  let s;
+  try {
+    const r = await fetch("/api/auth/status");
+    if (r.status === 404) return showSignedIn(null);
+    s = await r.json();
+  } catch {
+    return showForm(false);
+  }
+  if (s.user) return showSignedIn(s.user);
+  showForm(s.setup);
+  if (location.hash === "#signin" || matchMedia("(min-width: 981px)").matches) $("name").focus();
+}
+
+async function signOut() {
+  await fetch("/api/auth/signout", { method: "POST" });
+  $("password").value = "";
+  load();
+}
+$("signout").onclick = signOut;
+$("signout2").onclick = signOut;
 
 $("f").onsubmit = async (e) => {
   e.preventDefault();
@@ -36,7 +85,10 @@ $("f").onsubmit = async (e) => {
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || "Could not sign in");
-    location.replace("/");
+    $("password").value = "";
+    $("again").value = "";
+    if (location.hash === "#signin") history.replaceState(null, "", "/");
+    showSignedIn(j.user);
   } catch (err) {
     $("err").textContent = err.message;
     $("password").value = "";
@@ -46,3 +98,5 @@ $("f").onsubmit = async (e) => {
     $("go").classList.remove("loading");
   }
 };
+
+load();

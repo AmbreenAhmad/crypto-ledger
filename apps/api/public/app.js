@@ -45,7 +45,7 @@ async function api(method, url, body, type = "application/json") {
   });
   const data = res.headers.get("content-type")?.includes("json") ? await res.json() : await res.text();
   if (res.status === 401 && data?.signIn) {
-    location.replace("/signin");
+    location.replace("/#signin");
     throw new Error("Please sign in again");
   }
   if (!res.ok) {
@@ -216,7 +216,7 @@ async function refresh() {
 
 // ---------- Dashboard ----------
 async function renderDashboard(ct) {
-  const [d, df] = await Promise.all([api("GET", "/api/dashboard"), api("GET", "/api/defi")]);
+  const [d, df, bc] = await Promise.all([api("GET", "/api/dashboard"), api("GET", "/api/defi"), api("GET", "/api/balance-check")]);
   const t = d.tiles;
   if (!t.transactions && !S.state.wallets.length) {
     ct.innerHTML = `<div class="card empty"><h3>Your books are empty</h3>
@@ -250,7 +250,9 @@ async function renderDashboard(ct) {
       ${tile("Realized P&L · all time", usd(t.realized), `${plural(t.disposals, "disposal")} (${esc(S.state.settings.method)})`, tone(t.realized))}
       ${tile("Transactions", t.transactions.toLocaleString(), plural(t.connections, "connection"))}
       ${tile("Total Fees", usd(t.totalFees), "All time")}
+      ${bcTile(bc, tile)}
     </div>
+    ${dashBalanceCheck(bc)}
     <div class="grid" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start">
       <div class="card"><div class="card-h"><div><h3>Holdings by Asset</h3><div class="sub">Current positions at market (latest recorded price)</div></div>
         <div><button class="bt bt-g bt-sm ${S.dash.by === "asset" ? "on" : ""}" data-by="asset">By asset</button>
@@ -281,6 +283,51 @@ async function renderDashboard(ct) {
       </div>
     </div>`;
   ct.querySelectorAll("[data-by]").forEach((b) => (b.onclick = () => ((S.dash.by = b.dataset.by), renderDashboard(ct))));
+  ct.querySelectorAll("[data-dchk]").forEach((b) => (b.onclick = () => balanceCheck(S.state.wallets.find((w) => w.id === b.dataset.dchk), b)));
+  const all = $("#d-bc-all");
+  if (all) all.onclick = () => refreshBalances(all);
+  const goW = $("#d-bc-w");
+  if (goW) goW.onclick = () => go("wallets");
+}
+
+// Dashboard: Balance check for every wallet (blockchain against software, from the last reading).
+function bcTile(bc, tile) {
+  const n = bc.totals;
+  if (!n.checked) return tile("Balance check", "—", n.checkable ? "Not checked yet" : "No wallet address to check");
+  if (n.different) return tile("Balance check", `${n.different} ✗`, `${plural(n.different, "token")} ${n.different === 1 ? "doesn't" : "don't"} match the blockchain`, "neg");
+  return tile("Balance check", "✓ Match", `${plural(n.matched, "token")} in ${plural(n.checked, "wallet")} match`, "pos");
+}
+function dashBalanceCheck(bc) {
+  if (!bc.wallets.length) return "";
+  const n = bc.totals;
+  const verdict = !n.checked
+    ? `<span class="tm">No wallet has been checked yet.</span>`
+    : n.different
+      ? `<span class="neg"><b>${plural(n.different, "token")} ${n.different === 1 ? "doesn't" : "don't"} match.</b></span> <span class="tm">The blockchain is the real balance; the software is missing transactions there.</span>`
+      : `<span class="pos"><b>✓ The software matches the blockchain</b></span> <span class="tm">for every token that could be read.</span>`;
+  const rows = bc.wallets.map((w) => {
+    const s = w.summary;
+    const btn = w.readable.ok ? `<button class="bt bt-g bt-sm" data-dchk="${esc(w.id)}" title="Read the blockchain again and show the details">${w.readAt ? "Details" : "Check"}</button>` : "";
+    const status = !w.readable.ok ? `<span class="tm">${esc(w.readable.why)}</span>`
+      : !w.readAt ? `<span class="chip">Not checked yet</span>`
+      : s.different ? `<span class="chip red">${plural(s.different, "token")} ${s.different === 1 ? "differs" : "differ"}</span>`
+      : `<span class="chip grn">✓ All match</span>`;
+    const head = `<tr class="bc-w"><td><b>${esc(w.name)}</b><div class="tm" style="font-size:11px">${esc(w.network)}${w.readAt ? ` · read ${esc(dt(w.readAt))} UTC` : ""}</div></td><td colspan="4">${status}</td><td class="r">${btn}</td></tr>`;
+    // Tokens that don't match first, then tokens held; matching tokens at zero are only counted.
+    const shown = w.tokens.filter((t) => t.verdict !== "MATCHED" || num(t.blockchain) !== 0)
+      .sort((a, b) => (a.verdict === "MATCHED") - (b.verdict === "MATCHED") || a.asset.localeCompare(b.asset));
+    const hidden = w.tokens.length - shown.length;
+    const lines = shown.map((t) => `<tr><td style="padding-left:22px">${esc(t.asset)}</td><td class="r">${qty(t.blockchain)}</td><td class="r">${qty(t.software)}</td>
+      <td class="r ${t.difference !== null && num(t.difference) ? "neg" : "tm"}">${t.difference === null ? "—" : (num(t.difference) > 0 ? "+" : "") + qty(t.difference)}</td>
+      <td><span class="chip ${VERDICT[t.verdict][0]}">${VERDICT[t.verdict][1]}</span></td><td></td></tr>`).join("");
+    const more = hidden ? `<tr><td colspan="6" class="tm" style="padding-left:22px;font-size:12px">+ ${plural(hidden, "more token")} at zero, matching</td></tr>` : "";
+    return head + lines + more;
+  }).join("");
+  return `<div class="card"><div class="card-h"><div><h3>Balance check</h3><div class="sub">Blockchain (API) balance against the software's balance, per wallet and token</div></div>
+      <div>${n.checkable ? `<button class="bt bt-g bt-sm" id="d-bc-all">⟳ Check all wallets</button>` : `<button class="bt bt-g bt-sm" id="d-bc-w">Add a wallet address</button>`}</div></div>
+    <p style="margin:0 0 10px">${verdict}</p>
+    <div class="tw"><table><thead><tr><th>Wallet / token</th><th class="r">Blockchain (API)</th><th class="r">Software (books)</th><th class="r">Difference</th><th>Result</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="tm" style="font-size:12px;margin-bottom:0">Difference = software − blockchain. Differences up to ${esc(bc.tolerance)} count as a match (Settings). "Details" reads the blockchain again and explains where to look.</p></div>`;
 }
 
 // ---------- Wallet/Bank Connection ----------
@@ -1523,7 +1570,7 @@ const HELP = [
       <li>Record a balance from a statement or explorer and run <a href="#reconciliation">Reconciliation</a>.</li>
       <li>Download a backup from <a href="#database">Database</a> now and then.</li></ol>
       <p>Just looking around? Load the sample data from Transactions → More Actions.</p>`],
-    ["The Home page and signing in", `<p>Home (the first page after signing in) introduces Crypto Ledger: why it exists, how it helps, how it works, and links to every page. Your figures are on the <a href="#dashboard">Dashboard</a> and in <a href="#reports">Reports</a>.</p>
+    ["The Home page and signing in", `<p>Home (the first page when you open the app) introduces Crypto Ledger: why it exists, how it helps, how it works, and links to every page. The sign-in form is the panel on the right of Home; once you are signed in, that panel shows your name and buttons to open the Dashboard. Your figures are on the <a href="#dashboard">Dashboard</a> and in <a href="#reports">Reports</a>.</p>
       <p>Signing in protects your books on this computer. Sign out with the button at the top right. The app also signs everyone out when it is restarted.</p>`],
   ]],
   ["The pages", [
@@ -1607,7 +1654,7 @@ fetch("/api/auth/status").then((r) => (r.ok ? r.json() : null)).then((a) => {
   el.innerHTML = `<span class="tm">${esc(a.user)}</span> <button class="bt bt-g bt-sm" id="signout">Sign out</button>`;
   $("#signout").onclick = async () => {
     await fetch("/api/auth/signout", { method: "POST" });
-    location.replace("/signin");
+    location.replace("/#signin");
   };
   S.user = a.user;
 }).catch(() => {});
