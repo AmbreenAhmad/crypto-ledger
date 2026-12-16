@@ -8,6 +8,7 @@ import {
   balanceReport,
   balanceSheet,
   categorizedReport,
+  dataFilter,
   journalPage,
   journalReport,
   parseRange,
@@ -311,6 +312,8 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
   // ---- Reports, Tax Engine, Journal Entries ----
   const ReportQuery = z.object({
     scope: z.string().optional(),
+    wallet: z.string().max(80).optional(),
+    token: z.string().max(20).optional(),
     from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -323,8 +326,8 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
     trial: (q) => trialBalanceLedger(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
     journal: (q) => journalReport(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
     categories: () => categorizedReport(B()),
-    "raw-data": (q) => rawDataReport(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
-    "processed-data": (q) => processedDataReport(B(), parseScope(q.scope), parseRange(B(), q.from, q.to)),
+    "raw-data": (q) => rawDataReport(B(), dataFilter(q.scope, q.wallet, q.token), parseRange(B(), q.from, q.to)),
+    "processed-data": (q) => processedDataReport(B(), dataFilter(q.scope, q.wallet, q.token), parseRange(B(), q.from, q.to)),
   };
   const sendCsv = (reply: import("fastify").FastifyReply, name: string, csv: string) =>
     reply.type("text/csv").header("content-disposition", `attachment; filename="${name}.csv"`).send(csv);

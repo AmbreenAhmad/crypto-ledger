@@ -909,7 +909,7 @@ const REPORT_TABS = [
   ["trial", "📒 Trial Balance & Ledger"], ["journal", "📝 Journal Entry Report"], ["categories", "🏷️ Categorized Transactions"],
   ["data", "🗃️ Raw & Processed Data"],
 ];
-S.rep = { tab: "balance", scope: "all", from: "", to: "", asOf: "", catBy: "category", catSel: null, dataView: "raw" };
+S.rep = { tab: "balance", scope: "all", from: "", to: "", asOf: "", catBy: "category", catSel: null, dataView: "raw", dataWallet: "", dataToken: "" };
 const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v !== "" && v !== undefined && v !== null)).toString();
 // A journal line is a debit when it has a debit amount, or (at zero value) when it adds quantity.
 const isDr = (l) => num(l.debit) > 0 || (!num(l.credit) && num(l.quantity) > 0);
@@ -919,7 +919,8 @@ async function renderReports(ct) {
   const R = S.rep;
   const tx = await api("GET", "/api/transactions");
   const assets = [...new Set(tx.rows.flatMap((r) => [r.sent?.asset, r.received?.asset]).filter(Boolean))].sort();
-  const params = R.tab === "balance-sheet" ? { scope: R.scope, asOf: R.asOf } : R.tab === "categories" ? {} : { scope: R.scope, from: R.from, to: R.to };
+  const params = R.tab === "balance-sheet" ? { scope: R.scope, asOf: R.asOf } : R.tab === "categories" ? {}
+    : R.tab === "data" ? { wallet: R.dataWallet, token: R.dataToken, from: R.from, to: R.to } : { scope: R.scope, from: R.from, to: R.to };
   const endpoint = R.tab === "data" ? (R.dataView === "processed" ? "processed-data" : "raw-data") : R.tab;
   const d = await api("GET", `/api/reports/${endpoint}?${qs(params)}`);
   const csvUrl = `/api/reports/${endpoint}?${qs({ ...params, format: "csv" })}`;
@@ -939,13 +940,20 @@ async function renderReports(ct) {
     categories: () => `${plural(d.tiles.categorized, "categorized transaction")} grouped by category and contact`,
     data: () => `${esc(d.from)} → ${esc(d.to)} · ${esc(d.scope)} · ${plural(d.rows.length, "transaction")} · ${R.dataView === "processed" ? "after the app's processing" : "exactly as imported, unchanged"}`,
   }[R.tab]();
-  ct.innerHTML = `${R.tab === "categories" ? "" : scopeSel}
+  const dataSel = R.tab === "data" ? `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+    <span class="tm">Wallet:</span><select id="rp-dwallet" style="width:auto"><option value="">🌐 All wallets</option>${d.choices.wallets.map((w) => `<option value="${esc(w)}" ${R.dataWallet === w ? "selected" : ""}>${esc(w)}</option>`).join("")}</select>
+    <span class="tm" style="margin-left:8px">Token:</span><select id="rp-dtoken" style="width:auto"><option value="">🪙 All tokens</option>${d.choices.tokens.map((a) => `<option value="${esc(a)}" ${R.dataToken === a ? "selected" : ""}>${esc(a)}</option>`).join("")}</select>
+    ${R.dataWallet || R.dataToken ? `<button class="bt bt-g" id="rp-dclear">✕ Clear filters</button>` : ""}</div>` : "";
+  ct.innerHTML = `${R.tab === "categories" ? "" : R.tab === "data" ? dataSel : scopeSel}
     <div class="tabs">${REPORT_TABS.map(([k, n]) => `<button class="tab ${R.tab === k ? "act" : ""}" data-rt="${k}">${n}</button>`).join("")}</div>
     <div class="ph"><div><h2>${esc(d.title)}</h2><div class="sub">${sub}</div></div>
       <div class="acts" style="align-items:center">${dates}<a class="bt bt-g" href="${csvUrl}">⬇ Export CSV</a></div></div>
     <div id="rp-body"></div>`;
   ct.querySelectorAll("[data-rt]").forEach((b) => (b.onclick = () => ((R.tab = b.dataset.rt), renderReports(ct))));
   if ($("#rp-scope")) $("#rp-scope").onchange = (e) => ((R.scope = e.target.value), renderReports(ct));
+  if ($("#rp-dwallet")) $("#rp-dwallet").onchange = (e) => ((R.dataWallet = e.target.value), renderReports(ct));
+  if ($("#rp-dtoken")) $("#rp-dtoken").onchange = (e) => ((R.dataToken = e.target.value), renderReports(ct));
+  if ($("#rp-dclear")) $("#rp-dclear").onclick = () => ((R.dataWallet = ""), (R.dataToken = ""), renderReports(ct));
   for (const [id, k] of [["rp-from", "from"], ["rp-to", "to"], ["rp-asof", "asOf"]])
     if ($("#" + id)) $("#" + id).onchange = (e) => ((R[k] = e.target.value), renderReports(ct));
   const body = $("#rp-body");
@@ -1094,7 +1102,7 @@ function rpData(el, d, ct) {
         <td class="r neg">${amt(x.sent)}</td><td class="r pos">${amt(x.received)}</td><td class="r">${amt(x.fee)}${x.feeValue ? `<div class="tm" style="font-size:11px">${usd(x.feeValue)}</div>` : ""}</td>
         <td class="r">${x.price ? price(x.price) : x.status.priceNeeded ? `<span class="warn">not priced</span>` : dash()}</td><td class="r">${x.value ? usd(x.value) : dash()}</td>
         <td class="r">${x.costBasis ? usd(x.costBasis) : dash()}</td><td class="r ${x.gain ? tone(x.gain) : ""}">${x.gain ? usd(x.gain) : dash()}${x.term ? `<div class="tm" style="font-size:11px">${esc(x.term)} term</div>` : ""}</td>
-        <td class="r">${x.runningBalance ? `${qty(x.runningBalance)} ${esc(x.asset || "")}` : dash()}</td>
+        <td class="r">${x.runningBalance ? `${qty(x.runningBalance)} ${esc(x.balanceAsset || "")}` : dash()}</td>
         <td>${x.warnings.length ? `<span class="warn" style="font-size:12px">⚠ ${esc(x.warnings.join(" · "))}</span>` : `<span class="pos">✓</span>`}</td></tr>`).join("")}
       </tbody></table>` : `<div class="empty">No transactions in this view.</div>`}</div></div>
     <p class="tm" style="font-size:12px">Type, transfer matching, price, value, cost basis and gain or loss are worked out by the app from the raw data, your prices, categories and the cost basis method in Settings.</p>`;
@@ -1661,7 +1669,7 @@ const HELP = [
       <li><b>Transactions:</b> every transaction, with tabs, search and filters. Click a row for details; tick rows to categorise, set a contact or label, or delete many at once.</li>
       <li><b>Contacts</b> and <b>Categories</b> (your chart of accounts).</li></ul>`],
     ["Reports and Accounting", `<ul>
-      <li><b>Reports:</b> Balance Report, Balance Sheet, Profit &amp; Loss, Trial Balance &amp; Ledger, Journal Entry Report, Categorized Transactions, and Raw &amp; Processed Data (Raw Data shows every transaction exactly as imported; Processed Data shows the same transactions with type, category, USD price and value, cost basis, gain or loss and warnings). Each has Export CSV.</li>
+      <li><b>Reports:</b> Balance Report, Balance Sheet, Profit &amp; Loss, Trial Balance &amp; Ledger, Journal Entry Report, Categorized Transactions, and Raw &amp; Processed Data, with Wallet and Token filters you can use together (Raw Data shows every transaction exactly as imported; Processed Data shows the same transactions with type, category, USD price and value, cost basis, gain or loss and warnings). Each has Export CSV.</li>
       <li><b>Tax Engine:</b> gains by tax year with FIFO, LIFO or HIFO; disposals (Form 8949 style), open lots, wash sales.</li>
       <li><b>Journal Entries:</b> every double-entry entry, checked as balanced.</li>
       <li><b>Reconciliation:</b> your books against balances from statements, explorers or the networks.</li></ul>`],
