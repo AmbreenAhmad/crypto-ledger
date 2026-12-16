@@ -252,7 +252,6 @@ async function renderDashboard(ct) {
       ${tile("Total Fees", usd(t.totalFees), "All time")}
       ${bcTile(bc, tile)}
     </div>
-    ${dashBalanceCheck(bc)}
     <div class="grid" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr);align-items:start">
       <div class="card"><div class="card-h"><div><h3>Holdings by Asset</h3><div class="sub">Current positions at market (latest recorded price)</div></div>
         <div><button class="bt bt-g bt-sm ${S.dash.by === "asset" ? "on" : ""}" data-by="asset">By asset</button>
@@ -281,7 +280,8 @@ async function renderDashboard(ct) {
             <div><span>Snapshots</span><span class="tm">${d.status.snapshots} taken</span></div>
           </div></div>
       </div>
-    </div>`;
+    </div>
+    ${dashBalanceCheck(bc)}`;
   ct.querySelectorAll("[data-by]").forEach((b) => (b.onclick = () => ((S.dash.by = b.dataset.by), renderDashboard(ct))));
   ct.querySelectorAll("[data-dchk]").forEach((b) => (b.onclick = () => balanceCheck(S.state.wallets.find((w) => w.id === b.dataset.dchk), b)));
   const all = $("#d-bc-all");
