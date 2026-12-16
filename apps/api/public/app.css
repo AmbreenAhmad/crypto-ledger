@@ -194,3 +194,4 @@ body.drawer-open .mn { padding-right: min(420px, 92vw); }
 .modal.wide { width: min(860px, 96vw); }
 .bc-hint td { font-size: 12px; line-height: 1.5; padding-top: 0; border-top: none; color: var(--t2); }
 .bc-hint td div + div { margin-top: 3px; }
+.bc-w td { border-top: 1px solid var(--border); padding-top: 10px; }

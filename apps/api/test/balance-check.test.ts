@@ -91,6 +91,12 @@ describe("Balance check: blockchain against software", () => {
     const eth = again.tokens.find((t: { asset: string }) => t.asset === "ETH");
     expect(eth).toMatchObject({ software: "2", difference: "0", verdict: "MATCHED" });
     expect(eth.firstNegative).toBeNull();
+
+    // The Dashboard's summary of every wallet agrees with the wallet's own Balance check.
+    const all = (await app.inject({ url: "/api/balance-check" })).json();
+    expect(all.wallets).toHaveLength(1);
+    expect(all.wallets[0]).toMatchObject({ id: w.id, name: "MetaMask", readable: { ok: true }, summary: again.summary });
+    expect(all.totals).toMatchObject({ matched: again.summary.matched, different: again.summary.different, notRead: 1, checked: 1, checkable: 1 });
   });
 
   it("works before anything is read, and for unknown wallets says not found", async () => {
@@ -99,5 +105,7 @@ describe("Balance check: blockchain against software", () => {
     const d = (await app.inject({ url: `/api/wallets/${w.id}/compare` })).json();
     expect(d).toMatchObject({ readAt: null, tokens: [], canImportHistory: false, readable: { ok: false } });
     expect((await app.inject({ url: "/api/wallets/nope/compare" })).statusCode).toBe(404);
+    const all = (await app.inject({ url: "/api/balance-check" })).json();
+    expect(all.totals).toEqual({ matched: 0, different: 0, notRead: 0, checked: 0, checkable: 0 });
   });
 });

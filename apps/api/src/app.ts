@@ -98,7 +98,7 @@ export function buildApp(opts: AppOptions = {}): FastifyInstance {
     "/classic": asset("../public/index.html"),
     "/wallets": asset("../public/wallets.html"),
   };
-  if (opts.usersFile) registerAuth(app, new Auth(opts.usersFile), store, asset("../public/signin.html"), asset("../public/signin.js"));
+  if (opts.usersFile) registerAuth(app, new Auth(opts.usersFile), store, asset("../public/signin.js"));
   for (const [path, html] of Object.entries(pages))
     app.get(path, async (_req, reply) => reply.type("text/html; charset=utf-8").send(html));
   const files: Record<string, [string, string]> = {
