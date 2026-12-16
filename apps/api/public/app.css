@@ -198,3 +198,8 @@ body.drawer-open .mn { padding-right: min(420px, 92vw); }
 .bc-card { cursor: pointer; transition: border-color .15s; }
 .bc-card:hover, .bc-card:focus-visible { border-color: var(--pink); outline: none; }
 .bc-card .bc-open { margin-top: 10px; font-size: 13px; color: var(--pink-l); }
+/* Full-screen window (Balance check). */
+.modal-bg.full { padding: 16px; align-items: stretch; }
+.modal.full { box-sizing: border-box; width: 100%; max-width: none; max-height: none; height: 100%; display: flex; flex-direction: column; }
+.modal.full #mform { flex: 1; display: flex; flex-direction: column; }
+.modal.full .modal-f { margin-top: auto; padding-top: 16px; }
