@@ -364,17 +364,40 @@ export function categorizedReport(books: Books) {
 }
 
 // ---------------------------------------------------------------- Raw Data / Processed Data
-/** Transactions saved in the books that fall in the scope and period, oldest first. */
-function scopedStored(books: Books, sc: Scope, r: Range) {
+/** Wallet and token filters for the Raw Data and Processed Data reports; either can be left out for "All". */
+export interface DataFilter {
+  wallet?: string;
+  token?: string;
+}
+/** The old single "View by" scope still works, as a wallet or a token filter. */
+export function dataFilter(scope?: string, wallet?: string, token?: string): DataFilter {
+  const sc = parseScope(scope);
+  return {
+    wallet: wallet || (sc.kind === "wallet" ? sc.wallet : undefined),
+    token: token?.toUpperCase() || (sc.kind === "asset" ? sc.asset : undefined),
+  };
+}
+const filterName = (f: DataFilter) =>
+  f.wallet && f.token ? `${f.wallet} · ${f.token} only` : f.wallet ? f.wallet : f.token ? `${f.token} only` : "All wallets, all tokens";
+
+/** Transactions saved in the books that match the filters and period, oldest first. */
+function filteredStored(books: Books, f: DataFilter, r: Range) {
   return [...books.transactions]
     .filter((t) => {
-      const d = new Date(t.date);
-      if (!inRange(d, r)) return false;
-      if (sc.kind === "wallet") return t.wallet === sc.wallet;
-      if (sc.kind === "asset") return [t.sent?.asset, t.received?.asset, t.fee?.asset].includes(sc.asset);
+      if (!inRange(new Date(t.date), r)) return false;
+      if (f.wallet && t.wallet !== f.wallet) return false;
+      if (f.token && ![t.sent?.asset, t.received?.asset, t.fee?.asset].includes(f.token)) return false;
       return true;
     })
     .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+}
+
+/** Every wallet and token in the books, for the filter dropdowns. */
+function filterChoices(books: Books) {
+  return {
+    wallets: [...new Set([...books.wallets.map((w) => w.name), ...books.transactions.map((t) => t.wallet)])].sort((a, b) => a.localeCompare(b)),
+    tokens: [...new Set(books.transactions.flatMap((t) => [t.sent?.asset, t.received?.asset, t.fee?.asset]).filter((a): a is string => !!a))].sort(),
+  };
 }
 
 const SOURCE_NAMES: Record<string, string> = { csv: "CSV import", chain: "Blockchain import", manual: "Typed in" };
@@ -383,13 +406,13 @@ const SOURCE_NAMES: Record<string, string> = { csv: "CSV import", chain: "Blockc
  * Raw Data: every transaction exactly as it was imported or typed in. No classification,
  * prices, categories or matching: the fields the books saved, untouched.
  */
-export function rawDataReport(books: Books, sc: Scope, r: Range) {
-  const list = scopedStored(books, sc, r);
+export function rawDataReport(books: Books, f: DataFilter, r: Range) {
+  const list = filteredStored(books, f, r);
   const bySource = new Map<string, number>();
   for (const t of list) bySource.set(t.source, (bySource.get(t.source) ?? 0) + 1);
   return {
     title: "Raw Data",
-    scope: scopeName(sc), from: ymd(r.from), to: ymd(r.to),
+    scope: filterName(f), wallet: f.wallet ?? null, token: f.token ?? null, choices: filterChoices(books), from: ymd(r.from), to: ymd(r.to),
     tiles: {
       transactions: list.length,
       wallets: new Set(list.map((t) => t.wallet)).size,
@@ -419,9 +442,9 @@ export function rawDataReport(books: Books, sc: Scope, r: Range) {
  * Processed Data: the same transactions after the engine has worked on them: type, transfer
  * matching, category, contact, USD price and value, cost basis, gain or loss, and warnings.
  */
-export function processedDataReport(books: Books, sc: Scope, r: Range) {
+export function processedDataReport(books: Books, f: DataFilter, r: Range) {
   const c = compute(books);
-  const ids = new Set(scopedStored(books, sc, r).map((t) => t.id));
+  const ids = new Set(filteredStored(books, f, r).map((t) => t.id));
   const rows = transactionRows(books, c).filter((x) => ids.has(x.id));
   const acc = new Map(books.accounts.map((a) => [a.code, a.name]));
   const con = new Map(books.contacts.map((x) => [x.id, x.name]));
@@ -438,6 +461,20 @@ export function processedDataReport(books: Books, sc: Scope, r: Range) {
     g.terms.add(x.term);
     g.missing ||= x.missingBasis;
     disp.set(id, g);
+  }
+  // With a token picked, the running balance is that token's balance in the wallet after each row.
+  const tokenBal = new Map<string, Decimal>();
+  if (f.token) {
+    const run = new Map<string, Decimal>();
+    const sorted = [...books.transactions].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+    for (const t of sorted) {
+      let v = run.get(t.wallet) ?? ZERO;
+      if (t.received?.asset === f.token) v = v.plus(t.received.amount);
+      if (t.sent?.asset === f.token) v = v.minus(t.sent.amount);
+      if (t.fee?.asset === f.token) v = v.minus(t.fee.amount);
+      run.set(t.wallet, v);
+      tokenBal.set(t.id, v);
+    }
   }
   const out = rows.map((x) => {
     const g = disp.get(x.id);
@@ -459,7 +496,8 @@ export function processedDataReport(books: Books, sc: Scope, r: Range) {
       costBasis: g ? s(g.cost) : null,
       gain: g ? s(g.gain) : null,
       term: g ? [...g.terms].join(" + ") : null,
-      runningBalance: x.runningBalance,
+      runningBalance: f.token ? s(tokenBal.get(x.id)) : x.runningBalance,
+      balanceAsset: f.token ?? x.asset,
       status: x.status,
       warnings: [...x.warnings, ...(g?.missing ? ["Not enough earlier purchases: a zero cost basis was assumed"] : [])],
     };
@@ -467,7 +505,7 @@ export function processedDataReport(books: Books, sc: Scope, r: Range) {
   const total = (pick: (o: (typeof out)[number]) => string | null) => s(sum(out.map(pick).filter((v): v is string => !!v).map((v) => new Decimal(v))));
   return {
     title: "Processed Data",
-    scope: scopeName(sc), from: ymd(r.from), to: ymd(r.to),
+    scope: filterName(f), wallet: f.wallet ?? null, token: f.token ?? null, choices: filterChoices(books), from: ymd(r.from), to: ymd(r.to),
     tiles: {
       transactions: out.length,
       value: total((o) => o.value),

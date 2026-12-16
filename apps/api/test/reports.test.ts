@@ -120,3 +120,32 @@ describe("Raw Data and Processed Data reports", () => {
     }
   });
 });
+
+describe("Raw and Processed Data filters", () => {
+  it("filters by wallet and by token, alone or together", async () => {
+    const app = await load();
+    const all = await get(app, "/api/reports/raw-data?to=2099-12-31");
+    expect(all.choices.wallets).toEqual(expect.arrayContaining(["Coinbase", "Ledger"]));
+    expect(all.choices.tokens).toEqual(expect.arrayContaining(["BTC", "ETH"]));
+    const eth = await get(app, "/api/reports/raw-data?token=eth&to=2099-12-31");
+    expect(eth.token).toBe("ETH");
+    expect(eth.rows.length).toBeGreaterThan(0);
+    for (const x of eth.rows) expect([x.sent?.asset, x.received?.asset, x.fee?.asset]).toContain("ETH");
+    const both = await get(app, "/api/reports/processed-data?wallet=Ledger&token=BTC&to=2099-12-31");
+    expect(both.rows.length).toBeGreaterThan(0);
+    expect(both.rows.every((x: { wallet: string }) => x.wallet === "Ledger")).toBe(true);
+    expect(both.scope).toBe("Ledger · BTC only");
+    const none = await get(app, "/api/reports/raw-data?wallet=Ledger&token=ETH&to=2099-12-31");
+    expect(none.rows).toHaveLength(0);
+    const csv = await app.inject({ url: "/api/reports/raw-data?format=csv&wallet=Ledger&to=2099-12-31" });
+    expect(csv.body.trim().split("\n").slice(1).every((l) => l.split(",")[1] === "Ledger")).toBe(true);
+  });
+});
+
+describe("Processed Data running balance with a token picked", () => {
+  it("shows the picked token's balance, not the row's main asset", async () => {
+    const app = await load();
+    const d = await get(app, "/api/reports/processed-data?wallet=Coinbase&token=ETH&to=2099-12-31");
+    expect(d.rows.map((x: { runningBalance: string; balanceAsset: string }) => `${x.runningBalance} ${x.balanceAsset}`)).toEqual(["1 ETH", "1.02 ETH", "0.52 ETH", "0 ETH"]);
+  });
+});
