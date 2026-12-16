@@ -69,9 +69,9 @@ function toast(msg) {
 }
 
 // ---------- Modal and menus ----------
-function modal(title, bodyHtml, { okText = "Save", onOk, danger = false, cancelText = "Cancel", extra = "", wide = false } = {}) {
+function modal(title, bodyHtml, { okText = "Save", onOk, danger = false, cancelText = "Cancel", extra = "", wide = false, full = false } = {}) {
   const root = $("#modal-root");
-  root.innerHTML = `<div class="modal-bg"><div class="modal${wide ? " wide" : ""}" role="dialog" aria-label="${esc(title)}">
+  root.innerHTML = `<div class="modal-bg${full ? " full" : ""}"><div class="modal${wide ? " wide" : ""}${full ? " full" : ""}" role="dialog" aria-label="${esc(title)}">
     <div class="modal-h"><h3>${esc(title)}</h3><button class="bt bt-g bt-sm" data-x>✕</button></div>
     <form id="mform">${bodyHtml}<div id="merr"></div>
     <div class="modal-f">${extra}<button type="button" class="bt bt-g" data-x>${esc(cancelText)}</button>
@@ -318,7 +318,7 @@ function bcCard(bc) {
 function showAllBalanceChecks(bc) {
   const n = bc.totals;
   const extra = n.checkable ? `<button type="button" class="bt bt-g" id="d-bc-all">⟳ Check all wallets</button>` : `<button type="button" class="bt bt-g" id="d-bc-w">Add a wallet address</button>`;
-  const m = modal("Balance check: all wallets", bcFullTable(bc), { cancelText: "Close", extra, wide: true });
+  const m = modal("Balance check: all wallets", bcFullTable(bc), { cancelText: "Close", extra, full: true });
   m.root.querySelectorAll("[data-dchk]").forEach((b) => (b.onclick = () => balanceCheck(S.state.wallets.find((w) => w.id === b.dataset.dchk), b)));
   const all = m.root.querySelector("#d-bc-all");
   if (all) all.onclick = async () => {
@@ -542,7 +542,7 @@ function showBalanceCheck(w, d, readError) {
     : `<div class="empty">${d.readable.ok ? "Nothing read yet." : esc(d.readable.why)}</div>`}
     ${d.range.transactions ? `<p class="tm" style="font-size:12px">All transactions in the software for this wallet: ${plural(d.range.transactions, "transaction")}, from ${esc(fmtDay(d.range.first))} to ${esc(fmtDay(d.range.last))}.</p>` : `<p class="tm" style="font-size:12px">The software has no transactions for this wallet yet.</p>`}`;
   const extra = `${d.canImportHistory && d.readable.ok ? `<button type="button" class="bt bt-g" data-bc="hist">Import history</button>` : ""}<button type="button" class="bt bt-g" data-bc="tx">View transactions</button><button type="button" class="bt bt-g" data-bc="again">⟳ Read again</button>`;
-  const m = modal(`Balance check: ${w.name}`, body, { cancelText: "Close", extra, wide: true });
+  const m = modal(`Balance check: ${w.name}`, body, { cancelText: "Close", extra, full: true });
   const on = (k, fn) => {
     const b = m.root.querySelector(`[data-bc="${k}"]`);
     if (b) b.onclick = fn;
