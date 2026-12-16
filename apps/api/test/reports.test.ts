@@ -84,3 +84,39 @@ describe("Reports, Tax Engine and Journal pages", () => {
     expect(j.byAccount.map((a: { account: string }) => a.account)[0]).toBe("1000 Cash");
   });
 });
+
+describe("Raw Data and Processed Data reports", () => {
+  it("Raw Data lists every saved transaction unchanged; Processed Data adds the engine's work", async () => {
+    const app = await load();
+    const all = (await get(app, "/api/transactions")).rows;
+    const raw = await get(app, "/api/reports/raw-data?to=2099-12-31");
+    expect(raw.rows).toHaveLength(all.length);
+    expect(raw.tiles.transactions).toBe(all.length);
+    const r0 = raw.rows.find((x: { txHash: string | null }) => x.txHash === "0xaaa");
+    expect(r0).toBeTruthy();
+    expect(r0).not.toHaveProperty("type");
+    expect(r0).not.toHaveProperty("price");
+
+    const proc = await get(app, "/api/reports/processed-data?to=2099-12-31");
+    expect(proc.rows.map((x: { id: string }) => x.id)).toEqual(raw.rows.map((x: { id: string }) => x.id));
+    const p0 = proc.rows.find((x: { id: string }) => x.id === r0.id);
+    expect(p0.type).toMatch(/^transfer_/);
+    // Gains on the rows add up to the P&L's realized gains minus losses.
+    const pnl = await get(app, "/api/reports/pnl?to=2099-12-31");
+    expect(proc.tiles.gain).toBe(String(Number(pnl.otherIncome) - Number(pnl.otherExpenses)));
+    expect(proc.rows.some((x: { costBasis: string | null }) => x.costBasis)).toBe(true);
+
+    // Filters: wallet and date range.
+    const ledger = await get(app, "/api/reports/raw-data?scope=wallet:Ledger&to=2099-12-31");
+    expect(ledger.rows.every((x: { wallet: string }) => x.wallet === "Ledger")).toBe(true);
+    expect(ledger.rows.length).toBeGreaterThan(0);
+    const march = await get(app, "/api/reports/processed-data?from=2024-03-01&to=2024-03-31");
+    expect(march.rows.every((x: { date: string }) => x.date.startsWith("2024-03"))).toBe(true);
+
+    for (const [name, head] of [["raw-data", "Date,Wallet,Source,Import batch,Transaction hash"], ["processed-data", "Date,Wallet,Type,Category,Contact"]]) {
+      const csv = await app.inject({ url: `/api/reports/${name}?format=csv` });
+      expect(csv.headers["content-type"]).toContain("text/csv");
+      expect(csv.body.startsWith(head)).toBe(true);
+    }
+  });
+});
