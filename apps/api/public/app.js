@@ -279,15 +279,15 @@ async function renderDashboard(ct) {
             <div><span>Reconciliation</span><span class="tm">${esc(d.status.reconciliation)}</span></div>
             <div><span>Snapshots</span><span class="tm">${d.status.snapshots} taken</span></div>
           </div></div>
+        ${bcCard(bc)}
       </div>
-    </div>
-    ${dashBalanceCheck(bc)}`;
+    </div>`;
   ct.querySelectorAll("[data-by]").forEach((b) => (b.onclick = () => ((S.dash.by = b.dataset.by), renderDashboard(ct))));
-  ct.querySelectorAll("[data-dchk]").forEach((b) => (b.onclick = () => balanceCheck(S.state.wallets.find((w) => w.id === b.dataset.dchk), b)));
-  const all = $("#d-bc-all");
-  if (all) all.onclick = () => refreshBalances(all);
-  const goW = $("#d-bc-w");
-  if (goW) goW.onclick = () => go("wallets");
+  const card = $("#d-bc");
+  if (card) {
+    card.onclick = () => showAllBalanceChecks(bc);
+    card.onkeydown = (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), showAllBalanceChecks(bc));
+  }
 }
 
 // Dashboard: Balance check for every wallet (blockchain against software, from the last reading).
@@ -297,8 +297,49 @@ function bcTile(bc, tile) {
   if (n.different) return tile("Balance check", `${n.different} ✗`, `${plural(n.different, "token")} ${n.different === 1 ? "doesn't" : "don't"} match the blockchain`, "neg");
   return tile("Balance check", "✓ Match", `${plural(n.matched, "token")} in ${plural(n.checked, "wallet")} match`, "pos");
 }
-function dashBalanceCheck(bc) {
+// Small card under System Status: one line per wallet. Clicking it opens the full table.
+function bcCard(bc) {
   if (!bc.wallets.length) return "";
+  const n = bc.totals;
+  const status = (w) => !w.readable.ok ? `<span class="tm">No address to read</span>`
+    : !w.readAt ? `<span class="tm">Not checked yet</span>`
+    : w.summary.different ? `<span class="neg">${plural(w.summary.different, "token")} ${w.summary.different === 1 ? "differs" : "differ"}</span>`
+    : `<span class="pos">✓ All match</span>`;
+  const total = !n.checked ? `<span class="tm">Not checked yet</span>`
+    : n.different ? `<b class="neg">${plural(n.different, "token")} ${n.different === 1 ? "differs" : "differ"}</b>` : `<b class="pos">✓ All match</b>`;
+  return `<div class="card bc-card" id="d-bc" role="button" tabindex="0" title="Open the full Balance check"><h3>Balance Check</h3>
+    <div class="status-list">
+      ${bc.wallets.map((w) => `<div><span>${esc(w.name)}</span>${status(w)}</div>`).join("")}
+      <div><b>Overall</b>${total}</div>
+    </div>
+    <div class="bc-open">Open full check →</div></div>`;
+}
+// The full Balance check for every wallet, in a window.
+function showAllBalanceChecks(bc) {
+  const n = bc.totals;
+  const extra = n.checkable ? `<button type="button" class="bt bt-g" id="d-bc-all">⟳ Check all wallets</button>` : `<button type="button" class="bt bt-g" id="d-bc-w">Add a wallet address</button>`;
+  const m = modal("Balance check: all wallets", bcFullTable(bc), { cancelText: "Close", extra, wide: true });
+  m.root.querySelectorAll("[data-dchk]").forEach((b) => (b.onclick = () => balanceCheck(S.state.wallets.find((w) => w.id === b.dataset.dchk), b)));
+  const all = m.root.querySelector("#d-bc-all");
+  if (all) all.onclick = async () => {
+    all.disabled = true;
+    all.textContent = "Reading…";
+    try {
+      const r = await api("POST", "/api/wallets/refresh");
+      await refresh();
+      showAllBalanceChecks(await api("GET", "/api/balance-check"));
+      const failed = r.results.filter((x) => x.error);
+      toast(failed.length ? `Could not read ${failed.map((x) => x.wallet).join(", ")}: ${failed[0].error}` : `Read ${plural(r.results.filter((x) => x.ok).length, "wallet")} from the networks`);
+    } catch (e) {
+      toast(e.message);
+      all.disabled = false;
+      all.textContent = "⟳ Check all wallets";
+    }
+  };
+  const goW = m.root.querySelector("#d-bc-w");
+  if (goW) goW.onclick = () => (closeModal(), go("wallets"));
+}
+function bcFullTable(bc) {
   const n = bc.totals;
   const verdict = !n.checked
     ? `<span class="tm">No wallet has been checked yet.</span>`
@@ -323,11 +364,10 @@ function dashBalanceCheck(bc) {
     const more = hidden ? `<tr><td colspan="6" class="tm" style="padding-left:22px;font-size:12px">+ ${plural(hidden, "more token")} at zero, matching</td></tr>` : "";
     return head + lines + more;
   }).join("");
-  return `<div class="card"><div class="card-h"><div><h3>Balance check</h3><div class="sub">Blockchain (API) balance against the software's balance, per wallet and token</div></div>
-      <div>${n.checkable ? `<button class="bt bt-g bt-sm" id="d-bc-all">⟳ Check all wallets</button>` : `<button class="bt bt-g bt-sm" id="d-bc-w">Add a wallet address</button>`}</div></div>
+  return `<p class="tm" style="margin-top:0">Blockchain (API) balance against the software's balance, per wallet and token.</p>
     <p style="margin:0 0 10px">${verdict}</p>
     <div class="tw"><table><thead><tr><th>Wallet / token</th><th class="r">Blockchain (API)</th><th class="r">Software (books)</th><th class="r">Difference</th><th>Result</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="tm" style="font-size:12px;margin-bottom:0">Difference = software − blockchain. Differences up to ${esc(bc.tolerance)} count as a match (Settings). "Details" reads the blockchain again and explains where to look.</p></div>`;
+    <p class="tm" style="font-size:12px;margin-bottom:0">Difference = software − blockchain. Differences up to ${esc(bc.tolerance)} count as a match (Settings). "Details" reads the blockchain again and explains where to look.</p>`;
 }
 
 // ---------- Wallet/Bank Connection ----------
