@@ -108,7 +108,7 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
     const input = withAddress(WalletInput.parse(req.body));
     if (B().wallets.some((x) => x.id !== id && x.name.toLowerCase() === input.name.toLowerCase()))
       throw new HttpError(409, `A connection named "${input.name}" already exists`);
-    if (input.name !== w.name) for (const t of B().transactions) if (t.wallet === w.name) t.wallet = input.name;
+    if (input.name !== w.name) for (const t of [...B().transactions, ...B().spam]) if (t.wallet === w.name) t.wallet = input.name;
     store.audit("update", "wallet", `Edited connection "${w.name}"${input.name !== w.name ? ` (renamed to "${input.name}")` : ""}`);
     Object.assign(w, input);
     return done(w);
@@ -120,6 +120,7 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
     // A wallet's transactions are always deleted first, then the wallet itself.
     const own = B().transactions.filter((t) => t.wallet === w.name).length;
     B().transactions = B().transactions.filter((t) => t.wallet !== w.name);
+    B().spam = B().spam.filter((t) => t.wallet !== w.name);
     if (own) store.audit("delete", "transaction", `Deleted ${own} transactions of "${w.name}" (wallet being deleted)`);
     B().wallets = B().wallets.filter((x) => x.id !== id);
     store.audit("delete", "wallet", `Deleted connection "${w.name}"`);

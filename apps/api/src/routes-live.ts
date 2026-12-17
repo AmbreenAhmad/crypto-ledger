@@ -4,8 +4,9 @@ import { Decimal, ZERO, holdings, sum, toCsv } from "@cryptoledger/core";
 import { parseCsvRecords } from "@cryptoledger/importers";
 import { compute, latestPrices, transactionRows } from "./books.js";
 import { cmcCloses, coinbaseCloses, readWallet, readable, type Fetch } from "./live.js";
-import { evmHistory, type KeyStore } from "./evm-history.js";
+import { evmHistory, type KeyStore, type SpamLeg } from "./evm-history.js";
 import { EVM_RPC } from "./live.js";
+import { spamReason, trustedKeys } from "./spam.js";
 import { bookQuantityAt } from "./recon.js";
 import { balanceCheck, walletRows } from "./balance-check.js";
 import { DEFI_KINDS, newId, type BookStore, type Books, type DefiLine, type Wallet } from "./store.js";
@@ -67,7 +68,9 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
 
   // ---------------- Wallet balances (on-chain, read-only) ----------------
   const checkWallet = async (w: Wallet) => {
-    const extra = B().tokenContracts.filter((c) => c.network === w.network);
+    // Fake look-alike tokens (a "USDC" that isn't the official contract) are never read into balances.
+    const trusted = trustedKeys(B().trustedTokens);
+    const extra = B().tokenContracts.filter((c) => c.network === w.network && !spamReason({ network: c.network, symbol: c.symbol, contract: c.address }, trusted));
     const { balances, source } = await readWallet(f, w.network, w.address, extra);
     const at = new Date().toISOString();
     B().walletBalances = B().walletBalances.filter((x) => x.wallet !== w.name);
@@ -153,7 +156,8 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     if (!key) throw new HttpError(400, "Add your free Etherscan API key first (Settings → API keys)");
     const body = HistoryRange.parse(req.body ?? {});
     if (body.from && body.to && body.from > body.to) throw new HttpError(400, "The From date is after the To date");
-    const h = await evmHistory(f, w.network, w.address, key, { ...opts, from: body.from || undefined, to: body.to || undefined });
+    const h = await evmHistory(f, w.network, w.address, key, { ...opts, from: body.from || undefined, to: body.to || undefined, trusted: trustedKeys(B().trustedTokens) });
+    const spam = keepSpam(w, h.spam);
     // Skip what is already in this wallet's books (same transaction hash), so it can be run again.
     const have = new Set(B().transactions.filter((t) => t.wallet === w.name && t.txHash).map((t) => t.txHash!.toLowerCase()));
     const fresh = h.transactions.filter((t) => !have.has(t.txHash.toLowerCase()));
@@ -165,7 +169,84 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     for (const t of fresh) B().transactions.push({ ...t, wallet: w.name, id: newId(), source: "chain", batch, createdAt: now, updatedAt: now });
     if (fresh.length) store.audit("import", "transaction", `Imported ${fresh.length} transactions for ${w.name} from ${w.network} (Etherscan)`);
     const days = fresh.map((t) => t.date).sort();
-    return done({ imported: fresh.length, alreadyThere: h.transactions.length - fresh.length, read: h.read, truncated: h.truncated, skippedTokens: h.skippedTokens, from: days[0] ?? null, to: days.at(-1) ?? null });
+    return done({
+      imported: fresh.length, alreadyThere: h.transactions.length - fresh.length, read: h.read, truncated: h.truncated, skippedTokens: h.skippedTokens,
+      zeroValue: h.zeroValue, spam: h.spam.length, spamNew: spam.added, spamRemoved: spam.removed, from: days[0] ?? null, to: days.at(-1) ?? null,
+    });
+  });
+
+  // ---------------- Fake and spam tokens ----------------
+  /**
+   * Saves spam transfers found by an import for review, and takes out of the books any that an
+   * earlier import (before this check existed) had already booked, matched by transaction hash,
+   * direction, token and amount. Their token contracts are dropped from Balance check too.
+   */
+  const keepSpam = (w: Wallet, legs: SpamLeg[]) => {
+    const b = B();
+    const now = new Date().toISOString();
+    const key = (x: { wallet: string; txHash: string; contract: string; direction: string; amount: string }) => [x.wallet, x.txHash, x.contract, x.direction, x.amount].join("|");
+    const have = new Set(b.spam.map(key));
+    let added = 0;
+    let removed = 0;
+    for (const l of legs) {
+      const rec = { id: newId(), wallet: w.name, network: w.network, foundAt: now, ...l };
+      if (!have.has(key(rec))) {
+        have.add(key(rec));
+        b.spam.push(rec);
+        added++;
+      }
+      const side = l.direction === "in" ? "received" : "sent";
+      const t = b.transactions.find((x) => {
+        const h = x.txHash?.toLowerCase();
+        const leg = x[side];
+        return x.wallet === w.name && x.source === "chain" && h && (h === l.txHash || h.startsWith(`${l.txHash}:`)) && leg?.asset === l.asset && leg.amount === l.amount;
+      });
+      if (!t) continue;
+      delete t[side];
+      if (!t.sent && !t.received && !t.fee) b.transactions = b.transactions.filter((x) => x !== t);
+      else t.updatedAt = now;
+      removed++;
+    }
+    const bad = new Set(legs.map((l) => l.contract).filter(Boolean));
+    b.tokenContracts = b.tokenContracts.filter((c) => !(c.network === w.network && bad.has(c.address.toLowerCase())));
+    if (added) store.audit("import", "spam token", `Set aside ${added} fake or spam token transfers for ${w.name} (not booked)`);
+    if (removed) store.audit("delete", "transaction", `Took ${removed} fake or spam token transfers out of ${w.name}'s books`);
+    return { added, removed };
+  };
+
+  app.get("/api/spam", async () => ({
+    rows: [...B().spam].sort((a, b) => b.date.localeCompare(a.date)),
+    trusted: B().trustedTokens,
+  }));
+
+  /** "Not spam": trusts the token's contract and books every transfer of it that was set aside. */
+  app.post<{ Params: { id: string } }>("/api/spam/:id/trust", async (req) => {
+    const b = B();
+    const s = b.spam.find((x) => x.id === req.params.id);
+    if (!s) throw new HttpError(404, "Spam transfer not found");
+    if (!/^0x[0-9a-f]{40}$/.test(s.contract)) throw new HttpError(400, "This token's contract is unknown, so it can't be trusted");
+    if (!b.wallets.some((x) => x.name === s.wallet)) throw new HttpError(400, `Unknown wallet "${s.wallet}"`);
+    if (!b.trustedTokens.some((x) => x.network === s.network && x.address.toLowerCase() === s.contract))
+      b.trustedTokens.push({ network: s.network, address: s.contract, symbol: s.asset });
+    if (!b.tokenContracts.some((x) => x.network === s.network && x.address.toLowerCase() === s.contract))
+      b.tokenContracts.push({ network: s.network, symbol: s.asset, address: s.contract });
+    const moving = b.spam.filter((x) => x.network === s.network && x.contract === s.contract && b.wallets.some((w) => w.name === x.wallet));
+    const now = new Date().toISOString();
+    const batch = newId();
+    for (const x of moving) {
+      const hashes = new Set(b.transactions.filter((t) => t.wallet === x.wallet && t.txHash).map((t) => t.txHash!.toLowerCase()));
+      let hash = x.txHash;
+      for (let n = 2; hashes.has(hash); n++) hash = `${x.txHash}:${n}`;
+      b.transactions.push({
+        id: newId(), date: x.date, wallet: x.wallet, txHash: hash, description: `On-chain token transfer (${x.asset}, marked not spam)`,
+        ...(x.direction === "in" ? { received: { asset: x.asset, amount: x.amount } } : { sent: { asset: x.asset, amount: x.amount } }),
+        source: "chain", batch, createdAt: now, updatedAt: now,
+      });
+    }
+    const ids = new Set(moving.map((x) => x.id));
+    b.spam = b.spam.filter((x) => !ids.has(x.id));
+    store.audit("update", "spam token", `Marked ${s.asset} (${s.contract}) on ${s.network} as not spam; booked ${moving.length} transfers`);
+    return done({ booked: moving.length });
   });
 
   // ---------------- DeFi Positions ----------------

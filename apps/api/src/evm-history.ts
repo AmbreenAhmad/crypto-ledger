@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { EVM_RPC, fromUnits, type Fetch } from "./live.js";
+import { spamReason } from "./spam.js";
 
 /**
  * Transaction history for EVM wallets, from Etherscan's API V2 (one free key from etherscan.io
@@ -53,6 +54,7 @@ interface EsTx {
 }
 interface EsTokenTx extends EsTx {
   tokenSymbol?: string;
+  tokenName?: string;
   tokenDecimal?: string;
   logIndex?: string;
   contractAddress?: string;
@@ -61,6 +63,17 @@ interface EsTokenTx extends EsTx {
 export interface Leg {
   asset: string;
   amount: string;
+}
+/** A token transfer left out because the token looks fake or spammy, kept so it can be reviewed. */
+export interface SpamLeg {
+  date: string;
+  txHash: string;
+  direction: "in" | "out";
+  asset: string;
+  amount: string;
+  contract: string;
+  tokenName: string;
+  reason: string;
 }
 export interface ChainTx {
   date: string;
@@ -137,6 +150,8 @@ export interface HistoryOptions {
   from?: string;
   /** Last day to import (YYYY-MM-DD, UTC), inclusive. */
   to?: string;
+  /** "network|contract" keys of tokens the user marked as not spam. */
+  trusted?: Set<string>;
 }
 
 /**
@@ -189,6 +204,8 @@ export async function evmHistory(f: Fetch, network: string, address: string, api
     else if (to === me) e.ins.push(leg);
   };
   let skipped = 0;
+  let zeroValue = 0;
+  const spam: SpamLeg[] = [];
 
   for (const t of txs.items) {
     const date = dateOf(t);
@@ -218,18 +235,27 @@ export async function evmHistory(f: Fetch, network: string, address: string, api
       skipped++;
       continue;
     }
-    if (BigInt(t.value) === 0n) continue;
+    // Zero-value transfers carry nothing; scammers send them to plant look-alike addresses.
+    if (BigInt(t.value) === 0n) {
+      zeroValue++;
+      continue;
+    }
     const from = t.from?.toLowerCase();
     const to = t.to?.toLowerCase();
-    if (from === to) continue;
+    if (from === to || (from !== me && to !== me)) continue;
+    const leg = { asset: symbol.toUpperCase(), amount: fromUnits(BigInt(t.value), Number(t.tokenDecimal)) };
+    const ca = t.contractAddress?.toLowerCase() ?? "";
+    // Fake look-alike tokens (e.g. a "USDC" that isn't Circle's contract) are kept aside, not booked.
+    const reason = spamReason({ network, symbol, name: t.tokenName, contract: ca }, opts.trusted);
+    if (reason) {
+      spam.push({ date, txHash: t.hash.toLowerCase(), direction: from === me ? "out" : "in", asset: leg.asset, amount: leg.amount, contract: ca, tokenName: (t.tokenName ?? "").slice(0, 120), reason });
+      continue;
+    }
     const e = entry(t.hash, date);
     if (e.failed) continue;
-    const leg = { asset: symbol.toUpperCase(), amount: fromUnits(BigInt(t.value), Number(t.tokenDecimal)) };
     if (from === me) e.outs.push(leg);
-    else if (to === me) e.ins.push(leg);
-    else continue;
-    const ca = t.contractAddress?.toLowerCase();
-    if (ca && /^0x[0-9a-f]{40}$/.test(ca)) contracts.set(ca, leg.asset);
+    else e.ins.push(leg);
+    if (/^0x[0-9a-f]{40}$/.test(ca)) contracts.set(ca, leg.asset);
   }
 
   const out: ChainTx[] = [];
@@ -247,6 +273,8 @@ export async function evmHistory(f: Fetch, network: string, address: string, api
     read: { transactions: txs.items.length, internal: internal.items.length, tokenTransfers: tokens.items.length },
     truncated: txs.truncated || internal.truncated || tokens.truncated,
     skippedTokens: skipped,
+    zeroValue,
+    spam,
     contracts: [...contracts].map(([address, symbol]) => ({ symbol, address })),
   };
 }
