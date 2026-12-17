@@ -163,6 +163,27 @@ export interface TokenContract {
   symbol: string;
   address: string;
 }
+/** A token transfer kept out of the books because the token looks fake or spammy (see spam.ts). */
+export interface SpamTransfer {
+  id: string;
+  wallet: string;
+  network: string;
+  date: string;
+  txHash: string;
+  direction: "in" | "out";
+  asset: string;
+  amount: string;
+  contract: string;
+  tokenName: string;
+  reason: string;
+  foundAt: string;
+}
+/** A token contract the user marked as "not spam": imports and balances always accept it. */
+export interface TrustedToken {
+  network: string;
+  address: string;
+  symbol: string;
+}
 export interface Settings {
   method: "FIFO" | "LIFO" | "HIFO";
   pooling: "wallet" | "universal";
@@ -196,6 +217,8 @@ export interface Books {
   defiImports: DefiImport[];
   walletBalances: WalletBalance[];
   tokenContracts: TokenContract[];
+  spam: SpamTransfer[];
+  trustedTokens: TrustedToken[];
 }
 
 /** Default chart of accounts. Codes match the engine's posting accounts (packages/core/src/accounts.ts). */
@@ -284,6 +307,11 @@ export const BooksSchema = z.object({
   defiImports: z.array(z.object({ batch: z.string(), at: iso, file: z.string().max(200), lines: z.number(), dates: z.array(z.string()) })),
   walletBalances: z.array(z.object({ wallet: z.string(), asset: z.string().max(40), quantity: z.string().regex(/^\d+(\.\d+)?$/), at: iso, source: z.string().max(200) })),
   tokenContracts: z.array(z.object({ network: z.string().max(40), symbol: z.string().min(1).max(20), address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) })),
+  spam: z.array(z.object({
+    id: z.string().min(1), wallet: z.string().max(80), network: z.string().max(40), date: iso, txHash: z.string().max(200), direction: z.enum(["in", "out"]),
+    asset: z.string().min(1).max(20), amount: decimalString, contract: z.string().max(42), tokenName: z.string().max(120), reason: z.string().max(200), foundAt: iso,
+  })),
+  trustedTokens: z.array(z.object({ network: z.string().max(40), address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), symbol: z.string().max(20) })),
 });
 
 /** Fills in fields added in later versions, then validates. Throws with the first problem found. */
@@ -336,6 +364,8 @@ export function emptyBooks(): Books {
     defiImports: [],
     walletBalances: [],
     tokenContracts: [],
+    spam: [],
+    trustedTokens: [],
   };
 }
 

@@ -9,6 +9,7 @@ const ME = "0x1111111111111111111111111111111111111111";
 const OTHER = "0x2222222222222222222222222222222222222222";
 const ROUTER = "0x3333333333333333333333333333333333333333";
 const KEY = "ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678";
+const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"; // Circle's USDC on Ethereum
 const ts = (iso: string) => String(Date.parse(iso) / 1000);
 
 /** Etherscan API V2, faked: coin transactions (two pages), internal transfers, token transfers. */
@@ -47,7 +48,7 @@ function fakeEtherscan(opts: { pageSize?: number; chainRefused?: number } = {}) 
       return ok([{ hash: "0xff", timeStamp: ts("2024-05-01T10:00:00Z"), from: ROUTER, to: ME, value: "250000000000000000", isError: "0" }]);
     if (q.get("action") === "tokentx")
       return ok([
-        { hash: "0xbb", timeStamp: ts("2024-03-01T10:00:00Z"), from: ROUTER, to: ME, value: "1600000000", tokenSymbol: "USDC", tokenDecimal: "6" },
+        { hash: "0xbb", timeStamp: ts("2024-03-01T10:00:00Z"), from: ROUTER, to: ME, value: "1600000000", tokenSymbol: "USDC", tokenDecimal: "6", contractAddress: USDC },
         // Spam token with a web address for a name: left out.
         { hash: "0xdd", timeStamp: ts("2024-03-02T10:00:00Z"), from: OTHER, to: ME, value: "1000", tokenSymbol: "visit-claim.xyz for $$$", tokenDecimal: "0" },
       ]);
@@ -161,5 +162,86 @@ describe("Wallet addresses typed into the Name box", () => {
     const again = buildApp({ dataFile });
     const ws = (await again.inject({ url: "/api/state" })).json().wallets;
     expect(ws.find((x: { name: string }) => x.name === ME).address).toBe(ME);
+  });
+});
+
+describe("Fake and spam tokens", () => {
+  const FAKE_USDC = "0xcb7bcc81000000000000000000000000000da711";
+  const FAKE_ETH = "0x4444444444444444444444444444444444444444";
+  const LURE = "0x5555555555555555555555555555555555555555";
+  const LOOKALIKE = "0x1111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1111"; // poisoning: looks like ME
+  const PYUSD = "0x6c3ea9036406852006290770bedfcaba0e23a0e8";
+  const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
+  const tok = (hash: string, day: string, contract: string, symbol: string, value: string, extra: Record<string, string> = {}) => ({
+    hash, timeStamp: ts(`${day}T10:00:00Z`), from: OTHER, to: ME, value, tokenSymbol: symbol, tokenDecimal: "6", contractAddress: contract, ...extra,
+  });
+  const transfers = [
+    tok("0x01", "2026-11-03", USDC, "USDC", "500000000"), // real 500 USDC
+    tok("0x02", "2026-11-09", FAKE_USDC, "USDC", "332106347"), // the fake 332.106347 USDC
+    tok("0x03", "2026-11-10", USDC, "USDC", "0", { from: ME, to: LOOKALIKE }), // zero-value poisoning
+    tok("0x04", "2026-11-11", FAKE_ETH, "ETH", "1000000", { tokenDecimal: "18" }), // an "ETH" token
+    tok("0x05", "2026-11-12", LURE, "GIFT", "1000", { tokenName: "Claim rewards at gift-usdt.xyz" }),
+    tok("0x06", "2026-11-13", PYUSD, "PYUSD", "25000000"), // real PYUSD
+  ];
+  const fake = () =>
+    (async (input: string | URL) => {
+      const q = new URL(String(input)).searchParams;
+      if (q.get("module") === "block") return json({ status: "1", message: "OK", result: q.get("timestamp") });
+      if (q.get("action") === "tokentx") return json({ status: "1", message: "OK", result: transfers });
+      return json({ status: "0", message: "No transactions found", result: [] });
+    }) as Fetch;
+
+  it("keeps fake look-alike and spam tokens out of the books, sets them aside, and can trust one", async () => {
+    const app = buildApp({ fetch: fake(), pause: 0 });
+    const w = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "lit", network: "Ethereum", address: ME } })).json();
+    await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: KEY } });
+    const r = (await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json();
+    expect(r).toMatchObject({ imported: 2, spam: 3, spamNew: 3, spamRemoved: 0, zeroValue: 1 });
+
+    const books = (await app.inject({ url: "/api/backup" })).json();
+    expect(books.transactions.map((t: { received: unknown }) => t.received)).toEqual([{ asset: "USDC", amount: "500" }, { asset: "PYUSD", amount: "25" }]);
+    // Balance check will only read the real contracts.
+    expect(books.tokenContracts.map((c: { address: string }) => c.address).sort()).toEqual([PYUSD, USDC]);
+
+    const spam = (await app.inject({ url: "/api/spam" })).json().rows;
+    expect(spam.map((x: { txHash: string }) => x.txHash).sort()).toEqual(["0x02", "0x04", "0x05"]);
+    const fakeUsdc = spam.find((x: { txHash: string }) => x.txHash === "0x02");
+    expect(fakeUsdc).toMatchObject({ wallet: "lit", asset: "USDC", amount: "332.106347", contract: FAKE_USDC, direction: "in" });
+    expect(fakeUsdc.reason).toContain("Fake USDC");
+    expect(spam.find((x: { txHash: string }) => x.txHash === "0x04").reason).toContain("Fake ETH");
+    expect(spam.find((x: { txHash: string }) => x.txHash === "0x05").reason).toContain("advertises");
+
+    // Balances and reports only see the real USDC.
+    const usdcHeld = (await app.inject({ url: "/api/transactions" })).json().rows.filter((x: { asset: string }) => x.asset === "USDC");
+    expect(usdcHeld.map((x: { runningBalance: string }) => x.runningBalance)).toEqual(["500"]);
+
+    // Running it again doesn't add the spam twice.
+    expect((await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json()).toMatchObject({ imported: 0, spam: 3, spamNew: 0 });
+
+    // "Not spam" books that token's transfers and trusts its contract from then on.
+    const gift = spam.find((x: { txHash: string }) => x.txHash === "0x05");
+    expect((await app.inject({ method: "POST", url: `/api/spam/${gift.id}/trust` })).json()).toEqual({ booked: 1 });
+    const after = (await app.inject({ url: "/api/spam" })).json();
+    expect(after.rows).toHaveLength(2);
+    expect(after.trusted).toEqual([{ network: "Ethereum", address: LURE, symbol: "GIFT" }]);
+    expect((await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json()).toMatchObject({ imported: 0, spam: 2 });
+  });
+
+  it("takes a fake token that an earlier import had booked back out of the books", async () => {
+    const app = buildApp({ fetch: fake(), pause: 0 });
+    const w = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "lit", network: "Ethereum", address: ME } })).json();
+    await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: KEY } });
+    // Books from before this check: the fake USDC was booked and its contract saved for Balance check.
+    const books = (await app.inject({ url: "/api/backup" })).json();
+    const now = "2026-11-20T00:00:00.000Z";
+    books.transactions.push({ id: "old1", date: "2026-11-09T10:00:00.000Z", wallet: "lit", received: { asset: "USDC", amount: "332.106347" }, txHash: "0x02", description: "On-chain transaction", source: "chain", createdAt: now, updatedAt: now });
+    books.tokenContracts.push({ network: "Ethereum", symbol: "USDC", address: FAKE_USDC });
+    expect((await app.inject({ method: "POST", url: "/api/restore", payload: books })).statusCode).toBe(200);
+
+    const r = (await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json();
+    expect(r).toMatchObject({ imported: 2, spamRemoved: 1 });
+    const after = (await app.inject({ url: "/api/backup" })).json();
+    expect(after.transactions.some((t: { id: string }) => t.id === "old1")).toBe(false);
+    expect(after.tokenContracts.some((c: { address: string }) => c.address === FAKE_USDC)).toBe(false);
   });
 });
