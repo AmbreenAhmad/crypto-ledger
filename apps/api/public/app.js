@@ -1437,7 +1437,7 @@ async function runImportHistory(w, btn, range) {
       r.spamRemoved ? `${plural(r.spamRemoved, "fake token transfer")} that an earlier import had added ${r.spamRemoved === 1 ? "was" : "were"} taken out of your books.` : "",
       r.zeroValue ? `${plural(r.zeroValue, "zero-value token transfer")} (a common scam that plants look-alike addresses in your history) were ignored.` : "",
       r.skippedTokens ? `${plural(r.skippedTokens, "token transfer")} with unusual token names (often spam) were left out.` : "",
-      r.truncated ? "This wallet has more history than one import reads (10,000 of each kind). Run it again later or import the rest as CSV." : "",
+      r.truncated ? "This wallet has more history than one import reads (200,000 records of each kind). Import it in smaller date ranges, or import the rest as CSV." : "",
     ].filter(Boolean);
     modal(`Imported ${plural(r.imported, "transaction")}`, `<p>Read ${plural(r.read.transactions, "transaction")}, ${plural(r.read.internal, "internal transfer")} and ${plural(r.read.tokenTransfers, "token transfer")} for <b>${esc(w.name)}</b> on ${esc(w.network)} from Etherscan${range.from || range.to ? `, dated ${range.from ? esc(fmtDay(range.from)) : "the start"} to ${range.to ? esc(fmtDay(range.to)) : "today"}` : ""}.</p>
       ${r.from ? `<p>Dates added: <b>${esc(fmtDay(r.from))}</b> to <b>${esc(fmtDay(r.to))}</b>.</p>` : ""}

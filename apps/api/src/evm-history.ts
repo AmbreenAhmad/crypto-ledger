@@ -43,6 +43,7 @@ export class KeyStore {
 
 interface EsTx {
   hash?: string;
+  blockNumber?: string;
   timeStamp?: string;
   from?: string;
   to?: string;
@@ -116,7 +117,40 @@ async function blockAt(f: Fetch, chainId: number, apiKey: string, unix: number, 
   }
 }
 
-async function list<T>(f: Fetch, chainId: number, network: string, action: string, address: string, apiKey: string, pause: number, blocks: Blocks): Promise<{ items: T[]; truncated: boolean }> {
+/** How many 10,000-record windows one import reads per list before it stops (200,000 records). */
+const MAX_WINDOWS = 20;
+
+/**
+ * Reads one Etherscan list in full. Etherscan returns at most 10,000 records per query, and spam
+ * transfers count towards that limit too, so a busy wallet's newest records used to be cut off
+ * (the books then showed less than the blockchain). When a window fills up, the next one starts
+ * at the block of the last record read; that block's records are read again in full, so nothing
+ * is lost or doubled at the seam.
+ */
+async function list<T extends { blockNumber?: string }>(f: Fetch, chainId: number, network: string, action: string, address: string, apiKey: string, pause: number, blocks: Blocks): Promise<{ items: T[]; truncated: boolean }> {
+  const items: T[] = [];
+  let start = blocks.start;
+  for (let w = 0; w < MAX_WINDOWS; w++) {
+    const got = await window<T>(f, chainId, network, action, address, apiKey, pause, { start, end: blocks.end });
+    if (!got.full) {
+      items.push(...got.items);
+      return { items, truncated: false };
+    }
+    const last = got.items.at(-1)?.blockNumber;
+    // Without block numbers (or one block holding 10,000 records) the next window can't move on.
+    if (!intStr(last) || last === start) {
+      items.push(...got.items);
+      return { items, truncated: true };
+    }
+    items.push(...got.items.filter((t) => t.blockNumber !== last));
+    start = last;
+    if (pause) await sleep(pause);
+  }
+  return { items, truncated: true };
+}
+
+/** One window of up to 10,000 records, oldest first. `full` means Etherscan may have more. */
+async function window<T>(f: Fetch, chainId: number, network: string, action: string, address: string, apiKey: string, pause: number, blocks: Blocks): Promise<{ items: T[]; full: boolean }> {
   const items: T[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     const q = new URLSearchParams({
@@ -133,15 +167,15 @@ async function list<T>(f: Fetch, chainId: number, network: string, action: strin
     const d = (await res.json()) as { status?: string; message?: string; result?: unknown };
     if (d.status !== "1") {
       // "No transactions found" is an empty list, not an error.
-      if (Array.isArray(d.result) && d.result.length === 0) return { items, truncated: false };
+      if (Array.isArray(d.result) && d.result.length === 0) return { items, full: false };
       throw etherscanError(d.result, network);
     }
     if (!Array.isArray(d.result)) throw new Error("Etherscan sent an answer the app doesn't understand");
     items.push(...(d.result as T[]));
-    if (d.result.length < PAGE_SIZE) return { items, truncated: false };
+    if (d.result.length < PAGE_SIZE) return { items, full: false };
     if (pause) await sleep(pause);
   }
-  return { items, truncated: true };
+  return { items, full: true };
 }
 
 export interface HistoryOptions {

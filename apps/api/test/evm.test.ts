@@ -245,3 +245,36 @@ describe("Fake and spam tokens", () => {
     expect(after.tokenContracts.some((c: { address: string }) => c.address === FAKE_USDC)).toBe(false);
   });
 });
+
+describe("Busy wallets past Etherscan's 10,000-record limit", () => {
+  it("reads every window, so spam no longer pushes the newest real transfers out of the books", async () => {
+    const SPAMMER = "0x9999999999999999999999999999999999999999";
+    // 23,000 fake "USDC" transfers, 50 per block, then real USDC near the end (some sharing a block with spam).
+    const rows: Record<string, string>[] = [];
+    for (let i = 0; i < 23_000; i++)
+      rows.push({ hash: `0xs${i}`, blockNumber: String(1000 + Math.floor(i / 50)), timeStamp: ts("2026-11-01T00:00:00Z"), from: OTHER, to: ME, value: "7000000", tokenSymbol: "USDC", tokenDecimal: "6", contractAddress: SPAMMER });
+    // Real transfers sit in the block where the first window ends (10,000th record), so the seam is tested.
+    const seam = String(1000 + Math.floor(9_999 / 50));
+    rows.splice(9_990, 0, { hash: "0xr1", blockNumber: seam, timeStamp: ts("2026-11-02T00:00:00Z"), from: OTHER, to: ME, value: "100000000", tokenSymbol: "USDC", tokenDecimal: "6", contractAddress: USDC });
+    rows.push({ hash: "0xr2", blockNumber: "99999", timeStamp: ts("2026-12-01T00:00:00Z"), from: OTHER, to: ME, value: "250000000", tokenSymbol: "USDC", tokenDecimal: "6", contractAddress: USDC });
+    const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
+    const f = (async (input: string | URL) => {
+      const q = new URL(String(input)).searchParams;
+      if (q.get("action") !== "tokentx") return json({ status: "0", message: "No transactions found", result: [] });
+      const page = Number(q.get("page"));
+      const size = Number(q.get("offset"));
+      // Like Etherscan: page × offset may not pass 10,000.
+      if (page * size > 10_000) return json({ status: "0", message: "NOTOK", result: "Result window is too large" });
+      const from = Number(q.get("startblock"));
+      const slice = rows.filter((r) => Number(r.blockNumber) >= from).slice((page - 1) * size, page * size);
+      return slice.length ? json({ status: "1", message: "OK", result: slice }) : json({ status: "0", message: "No transactions found", result: [] });
+    }) as Fetch;
+    const app = buildApp({ fetch: f, pause: 0 });
+    const w = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "lit", network: "Ethereum", address: ME } })).json();
+    await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: KEY } });
+    const r = (await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json();
+    expect(r).toMatchObject({ imported: 2, truncated: false, spam: 23_000, read: { tokenTransfers: 23_002 } });
+    const books = (await app.inject({ url: "/api/backup" })).json();
+    expect(books.transactions.map((t: { received: unknown }) => t.received)).toEqual([{ asset: "USDC", amount: "100" }, { asset: "USDC", amount: "250" }]);
+  });
+});
