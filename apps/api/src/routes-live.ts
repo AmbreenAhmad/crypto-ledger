@@ -6,7 +6,7 @@ import { compute, latestPrices, transactionRows } from "./books.js";
 import { cmcCloses, coinbaseCloses, readWallet, readable, type Fetch } from "./live.js";
 import { evmHistory, type KeyStore, type SpamLeg } from "./evm-history.js";
 import { EVM_RPC } from "./live.js";
-import { spamReason, trustedKeys } from "./spam.js";
+import { spamAsset, spamHash, spamReason, trustedKeys } from "./spam.js";
 import { bookQuantityAt } from "./recon.js";
 import { balanceCheck, walletRows } from "./balance-check.js";
 import { DEFI_KINDS, newId, type BookStore, type Books, type DefiLine, type Wallet } from "./store.js";
@@ -160,7 +160,20 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     const spam = keepSpam(w, h.spam);
     // Skip what is already in this wallet's books (same transaction hash), so it can be run again.
     const have = new Set(B().transactions.filter((t) => t.wallet === w.name && t.txHash).map((t) => t.txHash!.toLowerCase()));
-    const fresh = h.transactions.filter((t) => !have.has(t.txHash.toLowerCase()));
+    // Fake and spam token transfers go in too, under their own "-SPAM" asset, so the books show
+    // everything the explorer shows; they carry no value and are left out of every total.
+    const seen = new Map<string, number>();
+    const spamTxs = h.spam.map((l) => {
+      const n = (seen.get(l.txHash) ?? 0) + 1;
+      seen.set(l.txHash, n);
+      const leg = { asset: spamAsset(l.asset), amount: l.amount };
+      return {
+        date: l.date, txHash: spamHash(l.txHash, n), value: "0",
+        description: `Spam / fake token: ${l.reason}. Contract ${l.contract || "unknown"}${l.tokenName ? `, named "${l.tokenName}"` : ""}`.slice(0, 500),
+        ...(l.direction === "in" ? { received: leg } : { sent: leg }),
+      };
+    });
+    const fresh = [...h.transactions, ...spamTxs].filter((t) => !have.has(t.txHash.toLowerCase()));
     const batch = newId();
     const now = new Date().toISOString();
     // Remember the token contracts seen, so Balance check reads those tokens too.
@@ -170,7 +183,8 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     if (fresh.length) store.audit("import", "transaction", `Imported ${fresh.length} transactions for ${w.name} from ${w.network} (Etherscan)`);
     const days = fresh.map((t) => t.date).sort();
     return done({
-      imported: fresh.length, alreadyThere: h.transactions.length - fresh.length, read: h.read, truncated: h.truncated, skippedTokens: h.skippedTokens,
+      imported: fresh.length - fresh.filter((t) => t.txHash.includes(":spam:")).length, spamBooked: fresh.filter((t) => t.txHash.includes(":spam:")).length,
+      alreadyThere: h.transactions.length + spamTxs.length - fresh.length, read: h.read, truncated: h.truncated, skippedTokens: h.skippedTokens,
       zeroValue: h.zeroValue, spam: h.spam.length, spamNew: spam.added, spamRemoved: spam.removed, from: days[0] ?? null, to: days.at(-1) ?? null,
     });
   });
@@ -233,6 +247,12 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     const moving = b.spam.filter((x) => x.network === s.network && x.contract === s.contract && b.wallets.some((w) => w.name === x.wallet));
     const now = new Date().toISOString();
     const batch = newId();
+    // The same transfers were booked as "-SPAM"; those copies go, the real token takes their place.
+    const copy = (t: Books["transactions"][number], x: (typeof moving)[number]) => {
+      const leg = x.direction === "in" ? t.received : t.sent;
+      return t.wallet === x.wallet && !!t.txHash?.toLowerCase().startsWith(`${x.txHash}:spam:`) && leg?.asset === spamAsset(x.asset) && leg.amount === x.amount;
+    };
+    b.transactions = b.transactions.filter((t) => !moving.some((x) => copy(t, x)));
     for (const x of moving) {
       const hashes = new Set(b.transactions.filter((t) => t.wallet === x.wallet && t.txHash).map((t) => t.txHash!.toLowerCase()));
       let hash = x.txHash;

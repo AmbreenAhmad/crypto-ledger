@@ -13,6 +13,7 @@ import {
   type Warning,
 } from "@cryptoledger/core";
 import { reconStatus } from "./recon.js";
+import { isSpamTx } from "./spam.js";
 import { toEngineTx, type Books, type StoredTx } from "./store.js";
 
 /**
@@ -45,7 +46,8 @@ export function latestPrices(books: Books, at = new Date()): Map<string, { price
 export function compute(books: Books, method: Books["settings"]["method"] = books.settings.method) {
   const base = books.settings.baseCurrency;
   const prices = priceTable(books);
-  const raw = books.transactions.map(toEngineTx);
+  // Fake and spam tokens are shown in the books but never counted.
+  const raw = books.transactions.filter((t) => !isSpamTx(t)).map(toEngineTx);
   const { transactions, matches } = matchTransfers(raw);
   const result = runLedger(
     transactions,
@@ -105,8 +107,10 @@ export function transactionRows(books: Books, c: Computed = compute(books)): TxR
   return sorted.map((t: StoredTx) => {
     const tx = toEngineTx(t);
     let type: string;
+    const spam = isSpamTx(t);
     const dir = c.transferIds.get(t.id);
-    if (dir) type = dir === "out" ? "transfer_out" : "transfer_in";
+    if (spam) type = "spam";
+    else if (dir) type = dir === "out" ? "transfer_out" : "transfer_in";
     else {
       try {
         type = classify(tx, base);
@@ -137,9 +141,9 @@ export function transactionRows(books: Books, c: Computed = compute(books)): TxR
       date: t.date,
       type,
       status: {
-        categorized: !!t.category,
-        priceNeeded: warnings.some((w) => w.code === "MISSING_PRICE") || (!!main && main.asset !== base && !price),
-        review: warnings.some((w) => REVIEW_CODES.has(w.code)),
+        categorized: spam || !!t.category,
+        priceNeeded: !spam && (warnings.some((w) => w.code === "MISSING_PRICE") || (!!main && main.asset !== base && !price)),
+        review: !spam && warnings.some((w) => REVIEW_CODES.has(w.code)),
       },
       wallet: t.wallet,
       asset: main?.asset ?? null,

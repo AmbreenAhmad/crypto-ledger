@@ -4,6 +4,7 @@ import { z } from "zod";
 import { toCsv } from "@cryptoledger/core";
 import { latestPrices, transactionRows } from "./books.js";
 import { reconStatus, runRecon } from "./recon.js";
+import { isSpamAsset } from "./spam.js";
 import {
   BALANCE_SOURCES,
   ExternalBalanceInput,
@@ -55,7 +56,7 @@ export function registerAdminRoutes(app: FastifyInstance, store: BookStore) {
   // ---------------- Reconciliation ----------------
   app.get("/api/recon", async () => {
     const b = B();
-    const assets = [...new Set(b.transactions.flatMap((t) => [t.sent?.asset, t.received?.asset, t.fee?.asset]).filter(Boolean) as string[])].sort();
+    const assets = [...new Set(b.transactions.flatMap((t) => [t.sent?.asset, t.received?.asset, t.fee?.asset]).filter((a) => a && !isSpamAsset(a)) as string[])].sort();
     return {
       status: reconStatus(b), run: b.recon, tolerance: b.settings.reconTolerance, sources: BALANCE_SOURCES, assets,
       balances: [...b.extBalances].sort((x, y) => y.asOf.localeCompare(x.asOf) || x.asset.localeCompare(y.asset)),

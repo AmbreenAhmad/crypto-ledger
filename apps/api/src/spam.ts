@@ -82,3 +82,16 @@ export function spamReason(t: TokenInfo, trusted: Set<string> = new Set()): stri
 }
 
 export const trustedKeys = (list: { network: string; address: string }[]) => new Set(list.map((c) => `${c.network}|${c.address.toLowerCase()}`));
+
+/**
+ * Fake and spam token transfers are also booked as transactions so they show in the books, under
+ * their own asset name (e.g. "USDC-SPAM") so they never mix with the real token. They carry no
+ * value and are left out of balances, tax, prices and Balance check.
+ */
+export const SPAM_SUFFIX = "-SPAM";
+export const spamAsset = (symbol: string) => `${symbol.trim().toUpperCase().slice(0, 20 - SPAM_SUFFIX.length)}${SPAM_SUFFIX}`;
+export const isSpamAsset = (asset: string | undefined | null) => !!asset && asset.endsWith(SPAM_SUFFIX);
+type Legs = { sent?: { asset: string } | null; received?: { asset: string } | null; fee?: { asset: string } | null };
+export const isSpamTx = (t: Legs) => isSpamAsset(t.sent?.asset) || isSpamAsset(t.received?.asset) || isSpamAsset(t.fee?.asset);
+/** The transaction hash a booked spam transfer is saved under: `<hash>:spam:<n>`. */
+export const spamHash = (txHash: string, n: number) => `${txHash}:spam:${n}`;
