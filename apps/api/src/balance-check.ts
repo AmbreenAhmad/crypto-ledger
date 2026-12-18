@@ -1,5 +1,6 @@
 import { Decimal, ZERO } from "@cryptoledger/core";
 import { bookQuantityAt } from "./recon.js";
+import { isSpamAsset } from "./spam.js";
 import type { Books } from "./store.js";
 
 /**
@@ -18,6 +19,7 @@ export function walletRows(b: Books, wallet: string) {
   const at = read[0]?.at;
   const bookAssets = new Set(b.transactions.filter((t) => t.wallet === wallet).flatMap(legsOf).filter(Boolean) as string[]);
   bookAssets.delete(b.settings.baseCurrency);
+  for (const a of bookAssets) if (isSpamAsset(a)) bookAssets.delete(a);
   const assets = [...new Set([...read.map((x) => x.asset), ...(at ? bookAssets : [])])].sort();
   return assets.map((asset) => {
     const r = read.find((x) => x.asset === asset);

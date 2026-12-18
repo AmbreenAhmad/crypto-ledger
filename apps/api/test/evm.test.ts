@@ -191,15 +191,29 @@ describe("Fake and spam tokens", () => {
       return json({ status: "0", message: "No transactions found", result: [] });
     }) as Fetch;
 
-  it("keeps fake look-alike and spam tokens out of the books, sets them aside, and can trust one", async () => {
+  it("books fake look-alike and spam tokens marked as spam, never counts them, and can trust one", async () => {
     const app = buildApp({ fetch: fake(), pause: 0 });
     const w = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "lit", network: "Ethereum", address: ME } })).json();
     await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: KEY } });
     const r = (await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json();
-    expect(r).toMatchObject({ imported: 2, spam: 3, spamNew: 3, spamRemoved: 0, zeroValue: 1 });
+    expect(r).toMatchObject({ imported: 2, spamBooked: 3, spam: 3, spamNew: 3, spamRemoved: 0, zeroValue: 1 });
 
     const books = (await app.inject({ url: "/api/backup" })).json();
-    expect(books.transactions.map((t: { received: unknown }) => t.received)).toEqual([{ asset: "USDC", amount: "500" }, { asset: "PYUSD", amount: "25" }]);
+    const real = books.transactions.filter((t: { txHash: string }) => !t.txHash.includes(":spam:"));
+    expect(real.map((t: { received: unknown }) => t.received)).toEqual([{ asset: "USDC", amount: "500" }, { asset: "PYUSD", amount: "25" }]);
+    // The spam is in the books too, under its own "-SPAM" name, with no value and a note saying why.
+    const booked = books.transactions.filter((t: { txHash: string }) => t.txHash.includes(":spam:"));
+    expect(booked.map((t: { received: unknown }) => t.received).sort((a: { asset: string }, b: { asset: string }) => a.asset.localeCompare(b.asset))).toEqual([
+      { asset: "ETH-SPAM", amount: "0.000000000001" }, { asset: "GIFT-SPAM", amount: "0.001" }, { asset: "USDC-SPAM", amount: "332.106347" },
+    ]);
+    const fakeRow = booked.find((t: { txHash: string }) => t.txHash === "0x02:spam:1");
+    expect(fakeRow).toMatchObject({ value: "0", source: "chain" });
+    expect(fakeRow.description).toContain("Spam / fake token: Fake USDC");
+    expect(fakeRow.description).toContain(FAKE_USDC);
+    const rows = (await app.inject({ url: "/api/transactions" })).json();
+    const spamRow = rows.rows.find((x: { txHash: string }) => x.txHash === "0x02:spam:1");
+    expect(spamRow).toMatchObject({ type: "spam", status: { priceNeeded: false, review: false, categorized: true } });
+    expect(rows.leftToClose).toMatchObject({ priceNeeded: 2, toReview: 0 });
     // Balance check will only read the real contracts.
     expect(books.tokenContracts.map((c: { address: string }) => c.address).sort()).toEqual([PYUSD, USDC]);
 
@@ -214,13 +228,21 @@ describe("Fake and spam tokens", () => {
     // Balances and reports only see the real USDC.
     const usdcHeld = (await app.inject({ url: "/api/transactions" })).json().rows.filter((x: { asset: string }) => x.asset === "USDC");
     expect(usdcHeld.map((x: { runningBalance: string }) => x.runningBalance)).toEqual(["500"]);
+    // Holdings and Balance check don't see the spam.
+    const dash = JSON.stringify((await app.inject({ url: "/api/dashboard" })).json());
+    expect(dash).not.toContain("-SPAM");
+    expect(JSON.stringify((await app.inject({ url: `/api/wallets/${w.id}/compare` })).json())).not.toContain("-SPAM");
 
     // Running it again doesn't add the spam twice.
-    expect((await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json()).toMatchObject({ imported: 0, spam: 3, spamNew: 0 });
+    expect((await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json()).toMatchObject({ imported: 0, spamBooked: 0, spam: 3, spamNew: 0 });
 
     // "Not spam" books that token's transfers and trusts its contract from then on.
     const gift = spam.find((x: { txHash: string }) => x.txHash === "0x05");
     expect((await app.inject({ method: "POST", url: `/api/spam/${gift.id}/trust` })).json()).toEqual({ booked: 1 });
+    // Its "-SPAM" copy is replaced by the real token.
+    const afterTrust = (await app.inject({ url: "/api/backup" })).json().transactions;
+    expect(afterTrust.some((t: { received?: { asset: string } }) => t.received?.asset === "GIFT-SPAM")).toBe(false);
+    expect(afterTrust.filter((t: { received?: { asset: string } }) => t.received?.asset === "GIFT")).toHaveLength(1);
     const after = (await app.inject({ url: "/api/spam" })).json();
     expect(after.rows).toHaveLength(2);
     expect(after.trusted).toEqual([{ network: "Ethereum", address: LURE, symbol: "GIFT" }]);
@@ -273,8 +295,8 @@ describe("Busy wallets past Etherscan's 10,000-record limit", () => {
     const w = (await app.inject({ method: "POST", url: "/api/wallets", payload: { name: "lit", network: "Ethereum", address: ME } })).json();
     await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: KEY } });
     const r = (await app.inject({ method: "POST", url: `/api/wallets/${w.id}/history` })).json();
-    expect(r).toMatchObject({ imported: 2, truncated: false, spam: 23_000, read: { tokenTransfers: 23_002 } });
+    expect(r).toMatchObject({ imported: 2, spamBooked: 23_000, truncated: false, spam: 23_000, read: { tokenTransfers: 23_002 } });
     const books = (await app.inject({ url: "/api/backup" })).json();
-    expect(books.transactions.map((t: { received: unknown }) => t.received)).toEqual([{ asset: "USDC", amount: "100" }, { asset: "USDC", amount: "250" }]);
+    expect(books.transactions.filter((t: { txHash: string }) => !t.txHash.includes(":spam:")).map((t: { received: unknown }) => t.received)).toEqual([{ asset: "USDC", amount: "100" }, { asset: "USDC", amount: "250" }]);
   });
 });

@@ -31,7 +31,7 @@ const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? "" : "s"}`;
 const TYPE_NAMES = {
   buy: "Buy", sell: "Sell", trade: "Trade", deposit: "Deposit", withdrawal: "Withdrawal", fiat_deposit: "Cash in",
   fiat_withdrawal: "Cash out", income: "Income", transfer: "Transfer", transfer_in: "Transfer in", transfer_out: "Transfer out",
-  gift_out: "Gift out", lost: "Lost", cost: "Payment", fee_only: "Fee", unknown: "Unknown",
+  gift_out: "Gift out", lost: "Lost", cost: "Payment", fee_only: "Fee", spam: "🚫 Spam / fake token", unknown: "Unknown",
 };
 const WALLET_TYPE_NAMES = { hot: "Hot Wallet", cold: "Cold Storage", exchange: "Exchange", bank: "Bank Account", custodian: "Custodian" };
 
@@ -626,7 +626,7 @@ async function renderTransactions(ct) {
   const nSpam = S.spam.rows.length;
   ct.innerHTML = `${nSpam ? `<div class="card" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px">
       <span class="chip red">🚫 ${plural(nSpam, "fake or spam token transfer")}</span>
-      <span class="tm">kept out of your books, balances and reports.</span>
+      <span class="tm">shown in your transactions as "-SPAM" tokens, with no value, and left out of balances, tax and reports.</span>
       <button class="bt bt-g bt-sm" id="tx-spam">Review</button></div>` : ""}
     <div class="tabs" id="tx-tabs"></div>
     <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
@@ -649,15 +649,15 @@ async function showSpam() {
   const d = await api("GET", "/api/spam");
   const rows = d.rows;
   const body = rows.length
-    ? `<p>These token transfers were found on the blockchain but are <b>not</b> in your books, balances or reports, because the token looks fake. The usual trick: a scammer makes their own token called "USDC" or "USDT" and sends it to you, often from an address that looks like one you use. Only the official contracts count as real USDC, USDT, PYUSD, DAI, WETH and WBTC.</p>
-      <p class="tm">If one of these is a real token you own, press <b>Not spam</b>: all its transfers go into your books and it is trusted from then on.</p>
+    ? `<p>These token transfers were found on the blockchain but are shown in your transactions as <b>🚫 Spam / fake token</b> (the token name ends in "-SPAM"), with no value, and are <b>not</b> counted in balances, tax or reports, because the token looks fake. The usual trick: a scammer makes their own token called "USDC" or "USDT" and sends it to you, often from an address that looks like one you use. Only the official contracts count as real USDC, USDT, PYUSD, DAI, WETH and WBTC.</p>
+      <p class="tm">If one of these is a real token you own, press <b>Not spam</b>: its transfers are counted as the real token and it is trusted from then on.</p>
       <div class="tw" style="max-height:60vh"><table><thead><tr><th>Date</th><th>Wallet/Bank</th><th class="r">Amount</th><th style="min-width:170px">Why</th><th>Token contract</th><th></th></tr></thead><tbody>
       ${rows.map((x) => `<tr><td class="mono">${esc(dt(x.date))}<div class="tm" title="${esc(x.txHash)}">${esc(short(x.txHash, 5))}</div></td><td>${esc(x.wallet)}</td>
         <td class="r"><span class="${x.direction === "in" ? "pos" : "neg"}">${x.direction === "in" ? "+" : "−"}${qty(x.amount)} ${esc(x.asset)}</span>${x.tokenName ? `<div class="tm">${esc(x.tokenName)}</div>` : ""}</td>
         <td>${esc(x.reason)}</td><td class="mono" title="${esc(x.contract)}">${esc(short(x.contract, 6))}</td>
         <td style="white-space:nowrap"><button type="button" class="bt bt-g bt-sm" data-trust="${esc(x.id)}">Not spam</button></td></tr>`).join("")}
       </tbody></table></div>`
-    : `<p>No fake or spam tokens found. When <b>Import history</b> finds a token that pretends to be USDC, USDT or another well-known coin, or one whose name advertises a website, it is set aside here instead of going into your books.</p>`;
+    : `<p>No fake or spam tokens found. When <b>Import history</b> finds a token that pretends to be USDC, USDT or another well-known coin, or one whose name advertises a website, it is listed here and shown in your transactions marked as spam, without being counted.</p>`;
   modal("Fake and spam tokens", body, { cancelText: "Close", wide: true });
   $("#mform").onclick = async (e) => {
     const b = e.target.closest("[data-trust]");
@@ -1433,7 +1433,8 @@ async function runImportHistory(w, btn, range) {
     await refresh();
     const notes = [
       r.alreadyThere ? `${plural(r.alreadyThere, "transaction")} already in your books were skipped.` : "",
-      r.spam ? `${plural(r.spam, "fake or spam token transfer")} (for example a "USDC" that isn't the real USDC) were kept out of your books. Review them on Transactions → More Actions → Review fake and spam tokens.` : "",
+      r.spamBooked ? `${plural(r.spamBooked, "fake or spam token transfer")} (for example a "USDC" that isn't the real USDC) were added marked as spam: their token name ends in "-SPAM", they have no value, and they don't count in balances, tax or Balance check.` : "",
+      r.spam ? `To check them, go to Transactions → More Actions → Review fake and spam tokens. If one is a real token, press Not spam.` : "",
       r.spamRemoved ? `${plural(r.spamRemoved, "fake token transfer")} that an earlier import had added ${r.spamRemoved === 1 ? "was" : "were"} taken out of your books.` : "",
       r.zeroValue ? `${plural(r.zeroValue, "zero-value token transfer")} (a common scam that plants look-alike addresses in your history) were ignored.` : "",
       r.skippedTokens ? `${plural(r.skippedTokens, "token transfer")} with unusual token names (often spam) were left out.` : "",
@@ -1738,7 +1739,7 @@ const HELP = [
       <li>Then press <b>Get prices</b> on Prices and review the new transactions.</li></ol>
       <p>It reads coin transactions, coins sent by contracts (internal transfers) and token transfers (ERC-20). NFTs are not read. Etherscan's free plan doesn't cover every network (for example Base, BNB Smart Chain and Avalanche need a paid plan); for those, import a CSV. Running it again only adds what's new. <b>Balance check</b> needs no key: it reads the coin, the main tokens (USDC, USDT, DAI, WETH, WBTC where they exist) and every token Import history has seen in the wallet.</p>`],
     ["Fake tokens: why is a USDC deposit missing?", `<p>Scammers make their own tokens named "USDC", "USDT" and so on and send them to many wallets, often from an address that looks like one you use, hoping you copy it next time you send money. On the blockchain these look like real deposits, but they are worth nothing.</p>
-      <p><b>Import history</b> only accepts USDC, USDT, PYUSD, DAI, WETH and WBTC from their official token contracts. Other tokens using those names, tokens named like the network's own coin (an "ETH" token), and tokens whose name advertises a website or a reward are kept out of your books, balances and reports. Zero-value transfers are ignored.</p>
+      <p><b>Import history</b> only accepts USDC, USDT, PYUSD, DAI, WETH and WBTC from their official token contracts. Other tokens using those names, tokens named like the network's own coin (an "ETH" token), and tokens whose name advertises a website or a reward are added to your transactions marked <b>🚫 Spam / fake token</b> (token name ending in "-SPAM", no value) and are not counted in balances, tax, reports or Balance check. Zero-value transfers are ignored.</p>
       <p>To see them, open <a href="#transactions">Transactions</a> → More Actions → <b>Review fake and spam tokens</b>. If one is a real token you own, press <b>Not spam</b>. If your books already had a fake token from an earlier import, run <b>Import history</b> again for those dates and it is taken out.</p>`],
     ["Which balance is correct: the blockchain or the software?", `<p>The blockchain. It is what the wallet really holds. The software works its balance out from the transactions in your books, so when the two differ, the books are missing something. On <a href="#wallets">Wallet/Bank Connection</a>, press <b>Balance check</b> on a wallet: it shows both balances side by side for every token, the difference, and where to look. "Software too low" means incoming transactions are missing; "Software too high" means outgoing transactions or fees are missing, or one was added twice. It also shows the day the software's balance first went below zero, which is usually just after the missing transaction.</p>`],
     ["Why does a transaction say \"price needed\"?", `<p>Its value in dollars isn't known. Press "Get prices" on <a href="#prices">Prices</a>, import a prices CSV, or type the value on the transaction.</p>`],
