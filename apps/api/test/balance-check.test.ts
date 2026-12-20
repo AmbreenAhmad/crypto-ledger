@@ -84,11 +84,17 @@ describe("Balance check: blockchain against software", () => {
     expect(d.source).toContain("26 from imported history");
     expect(d.canImportHistory).toBe(true);
     expect(d.range).toMatchObject({ transactions: 31, first: "2024-01-01T00:00:00.000Z" });
+    // The final ETH balance, to compare with Etherscan's Overview, with a link to the address there.
+    expect(d.final).toMatchObject({ coin: "ETH", software: "0.7", blockchain: "2", difference: "-1.3", matches: false });
+    expect(d.final.explorer).toEqual({ name: "Etherscan", url: `https://etherscan.io/address/${ME}` });
+    const first = (await app.inject({ url: "/api/balance-check" })).json();
+    expect(first.wallets[0].final).toMatchObject({ coin: "ETH", software: "0.7", blockchain: "2" });
 
     // Once the missing 1.3 ETH arrives in the books, ETH matches.
     await add({ date: "2023-12-01T00:00:00Z", received: { asset: "ETH", amount: "1.3" }, txHash: "0xbuy" });
     const again = (await app.inject({ url: `/api/wallets/${w.id}/compare` })).json();
     const eth = again.tokens.find((t: { asset: string }) => t.asset === "ETH");
+    expect(again.final).toMatchObject({ software: "2", blockchain: "2", matches: true });
     expect(eth).toMatchObject({ software: "2", difference: "0", verdict: "MATCHED" });
     expect(eth.firstNegative).toBeNull();
 

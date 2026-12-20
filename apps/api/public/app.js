@@ -353,7 +353,7 @@ function bcFullTable(bc) {
       : !w.readAt ? `<span class="chip">Not checked yet</span>`
       : s.different ? `<span class="chip red">${plural(s.different, "token")} ${s.different === 1 ? "differs" : "differ"}</span>`
       : `<span class="chip grn">✓ All match</span>`;
-    const head = `<tr class="bc-w"><td><b>${esc(w.name)}</b><div class="tm" style="font-size:11px">${esc(w.network)}${w.readAt ? ` · read ${esc(dt(w.readAt))} UTC` : ""}</div></td><td colspan="4">${status}</td><td class="r">${btn}</td></tr>`;
+    const head = `<tr class="bc-w"><td><b>${esc(w.name)}</b><div class="tm" style="font-size:11px">${esc(w.network)}${w.readAt ? ` · read ${esc(dt(w.readAt))} UTC` : ""}</div>${w.final ? `<div style="font-size:12px;margin-top:3px">Final balance: <b>${qty(w.final.software)} ${esc(w.final.coin)}</b>${w.final.explorer ? ` · <a href="${esc(w.final.explorer.url)}" target="_blank" rel="noopener">${esc(w.final.explorer.name)} ↗</a>` : ""}</div>` : ""}</td><td colspan="4">${status}</td><td class="r">${btn}</td></tr>`;
     // Tokens that don't match first, then tokens held; matching tokens at zero are only counted.
     const shown = w.tokens.filter((t) => t.verdict !== "MATCHED" || num(t.blockchain) !== 0)
       .sort((a, b) => (a.verdict === "MATCHED") - (b.verdict === "MATCHED") || a.asset.localeCompare(b.asset));
@@ -495,6 +495,24 @@ async function balanceCheck(w, btn) {
   if (!readError) await refresh();
   showBalanceCheck(w, d, readError);
 }
+// The wallet's final coin balance (for example ETH), to compare with the block explorer's Overview.
+function finalBox(f, network) {
+  if (!f) return "";
+  const c = esc(f.coin);
+  const verdict = f.blockchain === null ? `<span class="chip">Not read yet</span>`
+    : f.matches ? `<span class="chip grn">✓ Matches the blockchain</span>`
+    : `<span class="chip red">Differs by ${(num(f.difference) > 0 ? "+" : "") + qty(f.difference)} ${c}</span>`;
+  const link = f.explorer ? `<a href="${esc(f.explorer.url)}" target="_blank" rel="noopener">Open on ${esc(f.explorer.name)} ↗</a>` : "";
+  return `<div class="final-bal">
+    <div class="fb-h">Final balance <span class="tm">(${c} on ${esc(network)})</span></div>
+    <div class="fb-row">
+      <div><div class="tm">Software (all your transactions)</div><div class="fb-n">${qty(f.software)} ${c}</div></div>
+      <div><div class="tm">Blockchain${f.readAt ? `, read ${esc(dt(f.readAt))} UTC` : ""}</div><div class="fb-n">${f.blockchain === null ? "—" : `${qty(f.blockchain)} ${c}`}</div></div>
+      <div>${verdict}</div>
+    </div>
+    <div class="tm" style="font-size:12px">Compare the software's figure with the <b>${c} Balance</b> in the explorer's <b>Overview</b> box. ${link}</div>
+  </div>`;
+}
 function showBalanceCheck(w, d, readError) {
   const hints = (t) => {
     const out = [];
@@ -527,6 +545,7 @@ function showBalanceCheck(w, d, readError) {
     : s.different ? `<p class="neg"><b>${plural(s.different, "token")} ${s.different === 1 ? "doesn't" : "don't"} match.</b> The blockchain balance is the correct one; the software is missing transactions for ${s.different === 1 ? "it" : "them"}.</p>`
     : s.matched ? `<p class="pos"><b>✓ The software matches the blockchain${s.notRead ? ` for every token that could be read` : ""}.</b> The balances are correct.</p>` : "";
   const body = `${head}
+    ${finalBox(d.final, d.network)}
     <p class="tm" style="margin-top:0">The <b>blockchain</b> balance is what the wallet really holds right now, read from ${esc(d.network)}'s public API. The <b>software</b> balance is worked out from the transactions in your books for this wallet. If they match, your books are complete. If not, the blockchain is right and the books are missing something.</p>
     ${verdictLine}
     ${d.tokens.length ? `<div class="tw"><table><thead><tr><th>Token</th><th class="r">Blockchain (API)</th><th class="r">Software (books)</th><th class="r">Difference</th><th>Result</th></tr></thead><tbody>

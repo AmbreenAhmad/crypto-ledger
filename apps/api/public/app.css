@@ -194,6 +194,10 @@ body.drawer-open .mn { padding-right: min(420px, 92vw); }
 .modal.wide { width: min(860px, 96vw); }
 .bc-hint td { font-size: 12px; line-height: 1.5; padding-top: 0; border-top: none; color: var(--t2); }
 .bc-hint td div + div { margin-top: 3px; }
+.final-bal { border: 2px solid var(--pink); background: var(--card-2); border-radius: 10px; padding: 12px 14px; margin: 0 0 14px; }
+.final-bal .fb-h { font-weight: 700; font-size: 15px; margin-bottom: 8px; }
+.final-bal .fb-row { display: flex; flex-wrap: wrap; gap: 28px; align-items: center; margin-bottom: 8px; }
+.final-bal .fb-n { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .bc-w td { border-top: 1px solid var(--border); padding-top: 10px; }
 .bc-card { cursor: pointer; transition: border-color .15s; }
 .bc-card:hover, .bc-card:focus-visible { border-color: var(--pink); outline: none; }
