@@ -8,7 +8,7 @@ import { evmHistory, type KeyStore, type SpamLeg } from "./evm-history.js";
 import { EVM_RPC } from "./live.js";
 import { spamReason, trustedKeys } from "./spam.js";
 import { bookQuantityAt } from "./recon.js";
-import { balanceCheck, walletRows } from "./balance-check.js";
+import { balanceCheck, finalBalance, walletRows } from "./balance-check.js";
 import { DEFI_KINDS, newId, type BookStore, type Books, type DefiLine, type Wallet } from "./store.js";
 
 class HttpError extends Error {
@@ -92,13 +92,13 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
   app.get<{ Params: { id: string } }>("/api/wallets/:id/compare", async (req) => {
     const w = B().wallets.find((x) => x.id === req.params.id);
     if (!w) throw new HttpError(404, "Connection not found");
-    return { ...balanceCheck(B(), w.name), network: w.network, address: w.address, readable: readable(w.network, w.address), canImportHistory: w.network in EVM_RPC };
+    return { ...balanceCheck(B(), w.name), final: finalBalance(B(), w.name, w.network, w.address), network: w.network, address: w.address, readable: readable(w.network, w.address), canImportHistory: w.network in EVM_RPC };
   });
   // Balance check for every wallet at once, for the Dashboard (no network call: uses the last reading).
   app.get("/api/balance-check", async () => {
     const wallets = B().wallets.map((w) => {
       const c = balanceCheck(B(), w.name);
-      return { id: w.id, name: w.name, network: w.network, readable: readable(w.network, w.address), readAt: c.readAt, summary: c.summary, tokens: c.tokens.map((t) => ({ asset: t.asset, blockchain: t.blockchain, software: t.software, difference: t.difference, verdict: t.verdict })) };
+      return { id: w.id, name: w.name, network: w.network, final: finalBalance(B(), w.name, w.network, w.address), readable: readable(w.network, w.address), readAt: c.readAt, summary: c.summary, tokens: c.tokens.map((t) => ({ asset: t.asset, blockchain: t.blockchain, software: t.software, difference: t.difference, verdict: t.verdict })) };
     });
     const sum = (k: "matched" | "different" | "notRead") => wallets.reduce((n, w) => n + w.summary[k], 0);
     return {

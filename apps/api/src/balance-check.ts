@@ -1,5 +1,6 @@
 import { Decimal, ZERO } from "@cryptoledger/core";
 import { bookQuantityAt } from "./recon.js";
+import { EVM_RPC } from "./live.js";
 import type { Books } from "./store.js";
 
 /**
@@ -91,5 +92,48 @@ export function balanceCheck(b: Books, wallet: string) {
       notRead: tokens.filter((t) => t.verdict === "NOT_READ").length,
     },
     tokens,
+  };
+}
+
+/** Block explorers, for the "check it yourself" link next to the final balance. */
+const EXPLORER: Record<string, { name: string; url: string }> = {
+  Ethereum: { name: "Etherscan", url: "https://etherscan.io/address/" },
+  Base: { name: "BaseScan", url: "https://basescan.org/address/" },
+  "Arbitrum One": { name: "Arbiscan", url: "https://arbiscan.io/address/" },
+  Optimism: { name: "Optimistic Etherscan", url: "https://optimistic.etherscan.io/address/" },
+  "Polygon PoS": { name: "PolygonScan", url: "https://polygonscan.com/address/" },
+  "BNB Smart Chain": { name: "BscScan", url: "https://bscscan.com/address/" },
+  "Avalanche C-Chain": { name: "Snowtrace", url: "https://snowtrace.io/address/" },
+  Bitcoin: { name: "mempool.space", url: "https://mempool.space/address/" },
+  Stellar: { name: "StellarExpert", url: "https://stellar.expert/explorer/public/account/" },
+};
+
+/** The network's own coin (ETH on Ethereum, BTC on Bitcoin...), or null when the app doesn't know it. */
+export function nativeCoin(network: string): string | null {
+  return EVM_RPC[network]?.symbol ?? (network === "Bitcoin" ? "BTC" : network === "Stellar" ? "XLM" : null);
+}
+
+/**
+ * The wallet's final balance of its own coin, to compare with the explorer's Overview
+ * (for example Etherscan's "ETH Balance"). "software" counts every transaction in the books,
+ * up to today; "blockchain" is the last reading from the network.
+ */
+export function finalBalance(b: Books, wallet: string, network: string, address: string) {
+  const coin = nativeCoin(network);
+  const ex = EXPLORER[network];
+  const explorer = ex && address ? { name: ex.name, url: ex.url + encodeURIComponent(address) } : null;
+  if (!coin) return null;
+  const read = b.walletBalances.find((x) => x.wallet === wallet && x.asset === coin);
+  const software = bookQuantityAt(b, coin, wallet, new Date().toISOString());
+  const diff = read ? software.minus(read.quantity) : null;
+  const tol = new Decimal(b.settings.reconTolerance);
+  return {
+    coin,
+    software: software.toFixed(),
+    blockchain: read?.quantity ?? null,
+    readAt: read?.at ?? null,
+    difference: diff?.toFixed() ?? null,
+    matches: diff ? diff.abs().lte(tol) : null,
+    explorer,
   };
 }
