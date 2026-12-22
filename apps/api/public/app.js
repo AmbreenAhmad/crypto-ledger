@@ -1298,6 +1298,7 @@ async function renderReconciliation(ct) {
 
 // ---------- Prices ----------
 S.pr = { asset: null };
+const PRICE_SOURCES = { coinbase: ["Coinbase (no key)", "Coinbase Exchange"], coinmarketcap: ["CoinMarketCap (key)", "CoinMarketCap"], defillama: ["DefiLlama (no key)", "DefiLlama"] };
 function sparkline(points) {
   if (points.length < 2) return "";
   const xs = points.map((p) => new Date(p.date).getTime());
@@ -1315,10 +1316,9 @@ async function renderPrices(ct) {
   const badge = (t) => (t.status === "ok" ? `<span class="chip grn">recorded</span>` : t.status === "stale" ? `<span class="chip yel">stale · ${t.ageDays} days</span>` : `<span class="chip red">no price</span>`);
   ct.innerHTML = `<div class="ph"><div><h2>Prices</h2><div class="sub">Recorded prices with source and date · ${plural(d.tokens.length, "token")} · ${plural(d.rows.length, "recorded price")} · base currency ${esc(d.base)}</div></div>
       <div class="acts" style="align-items:center"><select id="pr-src" style="width:auto" title="Where Get prices fetches from">
-        <option value="coinbase" ${S.state.settings.priceSource !== "coinmarketcap" ? "selected" : ""}>Coinbase (no key)</option>
-        <option value="coinmarketcap" ${S.state.settings.priceSource === "coinmarketcap" ? "selected" : ""}>CoinMarketCap (key)</option></select>
+        ${Object.entries(PRICE_SOURCES).map(([k, [label]]) => `<option value="${k}" ${k === (S.state.settings.priceSource || "coinbase") ? "selected" : ""}>${label}</option>`).join("")}</select>
       <button class="bt bt-g" id="pr-get" title="Fetch daily prices for every day a transaction needs a price, plus yesterday's price for what you hold">⟳ Get prices</button><a class="bt bt-g" href="/api/prices/missing.csv">⬇ Missing prices CSV</a><button class="bt bt-g" id="pr-imp">⬆ Import CSV Prices</button><button class="bt" id="pr-add">+ Record Price</button></div></div>
-    <div class="card" style="padding:10px 16px"><span class="tm">Source:</span> prices you record or import (Asset, Date, Price). A transaction uses the price of its own UTC day, or up to ${d.matchDays} day${d.matchDays === 1 ? "" : "s"} before (Settings). <b>⟳ Get prices</b> fills missing days from the source you pick: Coinbase Exchange daily closes (no key) or CoinMarketCap daily quotes (free key; about the last 12 months on the free plan). Only when you press it.</div>
+    <div class="card" style="padding:10px 16px"><span class="tm">Source:</span> prices you record or import (Asset, Date, Price). A transaction uses the price of its own UTC day, or up to ${d.matchDays} day${d.matchDays === 1 ? "" : "s"} before (Settings). <b>⟳ Get prices</b> fills missing days from the source you pick: Coinbase Exchange daily closes (no key), CoinMarketCap daily quotes (free key; about the last 12 months on the free plan) or DefiLlama end-of-day prices (no key; good for small tokens, found by their contract address). Only when you press it.</div>
     ${d.tokens.length ? `<div class="tiles">${d.tokens.map((t) => `<div class="tile clk" data-a="${esc(t.asset)}" style="cursor:pointer;${t.asset === S.pr.asset ? "border-color:var(--pink)" : ""}">
         <div style="display:flex;justify-content:space-between"><b>${esc(t.asset)}</b>${badge(t)}</div>
         <div class="st-v" style="font-size:18px">${t.price ? price(t.price) : "—"}</div>
@@ -1353,7 +1353,7 @@ async function renderPrices(ct) {
       else if (missing.length)
         modal(`Recorded ${plural(r.recorded, "price")}`, `<p>${missing.length} of ${r.asked} days could not be fetched. Record those by hand or import a CSV.</p>
           <div class="err-box">${missing.slice(0, 40).map(esc).join("\n")}${missing.length > 40 ? `\n…and ${missing.length - 40} more` : ""}</div>`, { cancelText: "Close" });
-      else toast(`Recorded ${plural(r.recorded, "price")} from ${r.source === "coinmarketcap" ? "CoinMarketCap" : "Coinbase Exchange"}`);
+      else toast(`Recorded ${plural(r.recorded, "price")} from ${PRICE_SOURCES[r.source][1]}`);
     } catch (e) {
       toast(e.message);
       b.disabled = false;
@@ -1390,7 +1390,7 @@ const CMC_HELP = `<p>Prices from CoinMarketCap need a free API key:</p>
   <ol><li>Open <a href="https://pro.coinmarketcap.com/signup" target="_blank" rel="noopener">pro.coinmarketcap.com/signup</a> and choose the free <b>Basic</b> plan.</li>
   <li>After confirming your email, the API key is shown on the <a href="https://pro.coinmarketcap.com/account" target="_blank" rel="noopener">dashboard</a> (Copy Key).</li>
   <li>Paste it below. It is kept on this computer only, never in backups.</li></ol>
-  <p class="tm" style="font-size:12px">The free plan has daily prices for about the last 12 months. For older dates, use Coinbase or import a prices CSV.</p>`;
+  <p class="tm" style="font-size:12px">The free plan has daily prices for about the last 12 months. For older dates, use Coinbase, DefiLlama or import a prices CSV.</p>`;
 const KEYS = {
   etherscan: { title: "Add your Etherscan API key", help: () => ETHERSCAN_HELP, name: "Etherscan", placeholder: "e.g. ABCD1234…" },
   coinmarketcap: { title: "Add your CoinMarketCap API key", help: () => CMC_HELP, name: "CoinMarketCap", placeholder: "e.g. 1a2b3c4d-…" },
@@ -1717,7 +1717,7 @@ const HELP = [
       <li><b>Journal Entries:</b> every double-entry entry, checked as balanced.</li>
       <li><b>Reconciliation:</b> your books against balances from statements, explorers or the networks.</li></ul>`],
     ["Intelligence and Compliance", `<ul>
-      <li><b>Prices:</b> the prices used to value transactions. "Get prices" fills missing days from Coinbase.</li>
+      <li><b>Prices:</b> the prices used to value transactions. "Get prices" fills missing days from Coinbase, CoinMarketCap or DefiLlama.</li>
       <li><b>DeFi Positions:</b> lending, staking and liquidity positions you import from a template.</li>
       <li><b>Audit Trail:</b> every change, who made it and when, in a chain that shows tampering.</li>
       <li><b>Integrations:</b> previews of QuickBooks and NetSuite entries. Nothing is sent.</li>
@@ -1742,9 +1742,10 @@ const HELP = [
       <p>To see them, open <a href="#transactions">Transactions</a> → More Actions → <b>Review fake and spam tokens</b>. If one is a real token you own, press <b>Not spam</b>. If your books already had a fake token from an earlier import, run <b>Import history</b> again for those dates and it is taken out.</p>`],
     ["Which balance is correct: the blockchain or the software?", `<p>The blockchain. It is what the wallet really holds. The software works its balance out from the transactions in your books, so when the two differ, the books are missing something. On <a href="#wallets">Wallet/Bank Connection</a>, press <b>Balance check</b> on a wallet: it shows both balances side by side for every token, the difference, and where to look. "Software too low" means incoming transactions are missing; "Software too high" means outgoing transactions or fees are missing, or one was added twice. It also shows the day the software's balance first went below zero, which is usually just after the missing transaction.</p>`],
     ["Why does a transaction say \"price needed\"?", `<p>Its value in dollars isn't known. Press "Get prices" on <a href="#prices">Prices</a>, import a prices CSV, or type the value on the transaction.</p>`],
-    ["Where do prices come from? (Coinbase or CoinMarketCap)", `<p>On <a href="#prices">Prices</a>, pick the source next to <b>Get prices</b>:</p>
+    ["Where do prices come from? (Coinbase, CoinMarketCap or DefiLlama)", `<p>On <a href="#prices">Prices</a>, pick the source next to <b>Get prices</b>:</p>
       <ul><li><b>Coinbase</b>: daily closing prices from Coinbase Exchange, no key needed, back many years, but only for coins Coinbase trades.</li>
-      <li><b>CoinMarketCap</b>: covers far more coins. Needs a free API key (the app asks the first time and shows how to get one). The free plan has about the last 12 months; older days are listed as not fetched.</li></ul>
+      <li><b>CoinMarketCap</b>: covers far more coins. Needs a free API key (the app asks the first time and shows how to get one). The free plan has about the last 12 months; older days are listed as not fetched.</li>
+      <li><b>DefiLlama</b>: no key needed, and also covers many small tokens traded only on decentralized exchanges, including older dates. Tokens are found by their contract address, which the app learns when you run <b>Import history</b>, so a look-alike token never gets the real token's price.</li></ul>
       <p>Each recorded price shows its source. You can switch source and press Get prices again to fill what's still missing.</p>`],
     ["Where are my books saved?", `<p>In the file <code>data\\books.json</code> inside the crypto-ledger folder, saved after every change. It is never uploaded to GitHub. Keep a copy with Database → Download backup.</p>`],
     ["Forgot my password", `<p>The password can't be read back. To make a new sign-in (your books are kept):</p>
@@ -1755,7 +1756,7 @@ const HELP = [
     ["How do I get the newest version?", `<p>Stop the app (Ctrl+C), then in PowerShell run these one at a time:</p>
       <pre>cd $HOME\\Documents\\crypto-ledger</pre><pre>git checkout main</pre><pre>git pull</pre><pre>pnpm install</pre><pre>pnpm api</pre>
       <p>Then open http://localhost:3000.</p>`],
-    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Balance check", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Etherscan, CoinMarketCap), and only when you press them. They receive the asset names or the wallet address (and your Etherscan or CoinMarketCap key), nothing else.</p>`],
+    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Balance check", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Etherscan, CoinMarketCap, DefiLlama), and only when you press them. They receive the asset names, token contract addresses or the wallet address (and your Etherscan or CoinMarketCap key), nothing else.</p>`],
     ["I made a mistake. Can I undo it?", `<p>Edit or delete the transaction; the Audit Trail keeps a record. After a restore, Database → Undo restore puts the books back. Keeping regular backups is the safest way.</p>`],
   ]],
 ];

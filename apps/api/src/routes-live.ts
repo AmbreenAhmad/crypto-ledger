@@ -6,10 +6,11 @@ import { compute, latestPrices, transactionRows } from "./books.js";
 import { cmcCloses, coinbaseCloses, readWallet, readable, type Fetch } from "./live.js";
 import { evmHistory, type KeyStore, type SpamLeg } from "./evm-history.js";
 import { EVM_RPC } from "./live.js";
+import { llamaCloses, llamaCoins } from "./defillama.js";
 import { spamReason, trustedKeys } from "./spam.js";
 import { bookQuantityAt } from "./recon.js";
 import { balanceCheck, walletRows } from "./balance-check.js";
-import { DEFI_KINDS, newId, type BookStore, type Books, type DefiLine, type Wallet } from "./store.js";
+import { DEFI_KINDS, PRICE_SOURCES, newId, type BookStore, type Books, type DefiLine, type Wallet } from "./store.js";
 
 class HttpError extends Error {
   constructor(
@@ -33,10 +34,11 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     return v;
   };
 
-  // ---------------- Get prices (Coinbase Exchange daily closes) ----------------
+  // ---------------- Get prices (Coinbase, CoinMarketCap or DefiLlama daily prices) ----------------
+  const SOURCE_NAMES = { coinbase: "Coinbase Exchange", coinmarketcap: "CoinMarketCap", defillama: "DefiLlama" } as const;
   app.post("/api/prices/fetch", async (req) => {
     const b = B();
-    const { source } = z.object({ source: z.enum(["coinbase", "coinmarketcap"]).optional() }).parse(req.body ?? {});
+    const { source } = z.object({ source: z.enum(PRICE_SOURCES).optional() }).parse(req.body ?? {});
     const from = source ?? b.settings.priceSource ?? "coinbase";
     const cmcKey = keys.get("coinmarketcap");
     if (from === "coinmarketcap" && !cmcKey) throw new HttpError(400, "Add your free CoinMarketCap API key first (Settings → API keys)");
@@ -53,16 +55,25 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     // Yesterday's close for everything held, for current valuations.
     for (const h of holdings(compute(b).result)) if (h.amount.gt(0)) add(h.asset, yesterday);
 
+    const fetchDays = async (asset: string, days: string[]) => {
+      if (from === "coinmarketcap") {
+        const r = await cmcCloses(f, cmcKey!, asset, days);
+        return { ...r, label: `CoinMarketCap daily quote, UTC${r.coin ? `: ${r.coin}` : ""}` };
+      }
+      if (from === "defillama") {
+        const r = await llamaCloses(f, asset, llamaCoins(asset, b.tokenContracts), days);
+        return { ...r, label: `DefiLlama, end of day UTC${r.coin ? `: ${r.coin}` : ""}` };
+      }
+      return { ...(await coinbaseCloses(f, asset, days)), label: "Coinbase Exchange (daily close, UTC)" };
+    };
     const results: { asset: string; recorded: number; missing: { day: string; why: string }[] }[] = [];
     for (const [asset, days] of want) {
-      const r = from === "coinmarketcap" ? await cmcCloses(f, cmcKey!, asset, [...days]) : await coinbaseCloses(f, asset, [...days]);
-      const label = from === "coinmarketcap" ? `CoinMarketCap daily quote, UTC${"coin" in r && r.coin ? `: ${r.coin}` : ""}` : "Coinbase Exchange (daily close, UTC)";
+      const { label, ...r } = await fetchDays(asset, [...days]);
       for (const [day, price] of r.closes) b.prices.push({ asset, date: day, price, source: label.slice(0, 80) });
       results.push({ asset, recorded: r.closes.size, missing: r.missing });
     }
     const recorded = results.reduce((n, r) => n + r.recorded, 0);
-    const name = from === "coinmarketcap" ? "CoinMarketCap" : "Coinbase Exchange";
-    if (recorded) store.audit("import", "price", `Fetched ${recorded} daily prices from ${name}`);
+    if (recorded) store.audit("import", "price", `Fetched ${recorded} daily prices from ${SOURCE_NAMES[from]}`);
     return done({ source: from, asked: [...want.values()].reduce((n, s) => n + s.size, 0), recorded, results });
   });
 
@@ -406,7 +417,7 @@ function integrationsPreview(b: Books) {
     ["GET", "/api/tax", "Tax engine (method, year; csv=disposals|lots)"],
     ["GET", "/api/journal", "Journal entries"],
     ["GET/POST", "/api/recon, /api/recon/balances, /api/recon/run", "Reconciliation"],
-    ["GET/POST/DELETE", "/api/prices, /api/prices/fetch", "Prices; fetch daily prices (Coinbase or CoinMarketCap)"],
+    ["GET/POST/DELETE", "/api/prices, /api/prices/fetch", "Prices; fetch daily prices (Coinbase, CoinMarketCap or DefiLlama)"],
     ["POST", "/api/wallets/{id}/check, /api/wallets/refresh", "Read balances from the networks"],
     ["POST", "/api/wallets/{id}/history", "Import an EVM wallet's transaction history (Etherscan)"],
     ["GET/PUT", "/api/keys", "API keys (only whether one is set is shown)"],
