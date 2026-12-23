@@ -9,6 +9,7 @@ export type Fetch = typeof fetch;
 export const HOSTS = {
   coinbase: "https://api.exchange.coinbase.com",
   coinmarketcap: "https://pro-api.coinmarketcap.com",
+  defillama: "https://coins.llama.fi",
   mempool: "https://mempool.space",
   horizon: "https://horizon.stellar.org",
 } as const;
@@ -112,7 +113,7 @@ export function fromUnits(units: bigint, decimals: number): string {
   return `${neg ? "-" : ""}${whole}${frac ? `.${frac}` : ""}`;
 }
 
-async function getJson(f: Fetch, url: string, init?: RequestInit): Promise<unknown> {
+export async function getJson(f: Fetch, url: string, init?: RequestInit): Promise<unknown> {
   let res: Response;
   try {
     res = await f(url, { ...init, signal: AbortSignal.timeout(20_000), headers: { accept: "application/json", ...(init?.headers ?? {}) } });

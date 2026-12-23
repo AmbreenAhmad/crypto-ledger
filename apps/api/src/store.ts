@@ -184,6 +184,9 @@ export interface TrustedToken {
   address: string;
   symbol: string;
 }
+/** The places "Get prices" can fetch daily prices from. */
+export const PRICE_SOURCES = ["coinbase", "coinmarketcap", "defillama"] as const;
+export type PriceSource = (typeof PRICE_SOURCES)[number];
 export interface Settings {
   method: "FIFO" | "LIFO" | "HIFO";
   pooling: "wallet" | "universal";
@@ -198,7 +201,7 @@ export interface Settings {
   /** Reconciliation: a difference up to this many units counts as matched. */
   reconTolerance: string;
   /** Where "Get prices" fetches daily prices from. */
-  priceSource: "coinbase" | "coinmarketcap";
+  priceSource: PriceSource;
 }
 export interface Books {
   version: 1;
@@ -262,7 +265,7 @@ export const SettingsInput = z.object({
   priceMatchDays: z.number().int().min(0).max(7),
   priceStaleDays: z.number().int().min(1).max(3650),
   reconTolerance: decimalString,
-  priceSource: z.enum(["coinbase", "coinmarketcap"]).optional(),
+  priceSource: z.enum(PRICE_SOURCES).optional(),
 });
 
 export const ExternalBalanceInput = z.object({
