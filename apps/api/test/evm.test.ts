@@ -278,3 +278,129 @@ describe("Busy wallets past Etherscan's 10,000-record limit", () => {
     expect(books.transactions.map((t: { received: unknown }) => t.received)).toEqual([{ asset: "USDC", amount: "100" }, { asset: "USDC", amount: "250" }]);
   });
 });
+
+describe("New transactions fetched when the app opens", () => {
+  const ago = (minutes: number) => new Date(Math.floor(Date.now() / 1000) * 1000 - minutes * 60_000).toISOString();
+  type Row = { hash: string; at: string };
+  /** Etherscan with a list of incoming 1 ETH transactions that a test can add to. */
+  const chain = (rows: Row[]) => {
+    const state = { rows, calls: 0, fail: false, during: undefined as undefined | (() => Promise<unknown>) };
+    const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
+    const f = (async (input: string | URL) => {
+      const q = new URL(String(input)).searchParams;
+      state.calls++;
+      if (state.fail) return json({ status: "0", message: "NOTOK", result: "Max rate limit reached" });
+      if (q.get("module") === "block") return json({ status: "1", message: "OK", result: q.get("timestamp") });
+      const run = state.during;
+      state.during = undefined;
+      await run?.();
+      const hit = q.get("action") === "txlist" ? state.rows.filter((r) => Number(ts(r.at)) >= Number(q.get("startblock")) && Number(ts(r.at)) <= Number(q.get("endblock"))) : [];
+      return hit.length
+        ? json({ status: "1", message: "OK", result: hit.map((r) => ({ hash: r.hash, timeStamp: ts(r.at), from: OTHER, to: ME, value: "1000000000000000000", isError: "0" })) })
+        : json({ status: "0", message: "No transactions found", result: [] });
+    }) as Fetch;
+    return { f, state };
+  };
+  const setup = async (rows: Row[]) => {
+    const net = chain(rows);
+    const app = buildApp({ fetch: net.f, pause: 0 });
+    const wallet = { name: "lit", network: "Ethereum", address: ME };
+    const w = (await app.inject({ method: "POST", url: "/api/wallets", payload: wallet })).json();
+    await app.inject({ method: "PUT", url: "/api/keys", payload: { etherscan: KEY } });
+    const books = async () => (await app.inject({ url: "/api/backup" })).json();
+    return {
+      app, w, wallet, net: net.state, books,
+      hashes: async () => (await books()).transactions.map((t: { txHash: string }) => t.txHash).sort(),
+      importNow: (payload = {}) => app.inject({ method: "POST", url: `/api/wallets/${w.id}/history`, payload }),
+      open: async () => (await app.inject({ method: "POST", url: "/api/wallets/fetch-new" })).json().results,
+      /** Puts back the books as if the last read was this long ago. */
+      readAt: async (at: string | undefined) => {
+        const b = await books();
+        if (at) b.historyRead[w.id] = at;
+        else delete b.historyRead;
+        expect((await app.inject({ method: "POST", url: "/api/restore", payload: b })).statusCode).toBe(200);
+      },
+    };
+  };
+
+  it("waits for the first import, then adds only what is new since the last read", async () => {
+    const t = await setup([{ hash: "0x01", at: ago(5000) }]);
+    expect(await t.open()).toEqual([]);
+    expect(t.net.calls).toBe(0);
+
+    await t.importNow();
+    // Just read: reloading the page asks Etherscan for nothing.
+    const calls = t.net.calls;
+    expect(await t.open()).toEqual([]);
+    expect(t.net.calls).toBe(calls);
+
+    await t.readAt(ago(600));
+    t.net.rows.push({ hash: "0x00", at: ago(700) }, { hash: "0x02", at: ago(60) }, { hash: "0x03", at: ago(2) });
+    // 0x00 is from before the last read (e.g. deleted by the user); 0x03 is too fresh to be complete.
+    expect(await t.open()).toEqual([{ wallet: "lit", imported: 1, spam: 0 }]);
+    expect(await t.hashes()).toEqual(["0x01", "0x02"]);
+    const b = await t.books();
+    expect(b.audit.at(-1).details).toBe("Automatically fetched 1 transactions for lit from Ethereum (Etherscan)");
+    // The fresh one is still ahead of the saved point, so the next opening gets it.
+    expect(b.historyRead[t.w.id] < ago(2)).toBe(true);
+  });
+
+  it("continues from the newest imported transaction in books saved before this existed", async () => {
+    const t = await setup([{ hash: "0x01", at: ago(5000) }]);
+    await t.importNow();
+    await t.readAt(undefined);
+    t.net.rows.push({ hash: "0x02", at: ago(3000) });
+    expect(await t.open()).toEqual([{ wallet: "lit", imported: 1, spam: 0 }]);
+    expect(await t.hashes()).toEqual(["0x01", "0x02"]);
+  });
+
+  it("keeps the last point after a failure or an import that leaves a gap", async () => {
+    const t = await setup([{ hash: "0x01", at: ago(20_000) }]);
+    await t.importNow();
+    const at = ago(10_000);
+    await t.readAt(at);
+    t.net.fail = true;
+    expect((await t.open())[0].error).toContain("request limit");
+    expect((await t.books()).historyRead[t.w.id]).toBe(at);
+
+    t.net.fail = false;
+    t.net.rows.push({ hash: "0x02", at: ago(9000) }, { hash: "0x03", at: ago(60) });
+    await t.importNow({ from: ago(1500).slice(0, 10) });
+    expect(await t.hashes()).toEqual(["0x01", "0x03"]);
+    expect(await t.open()).toEqual([{ wallet: "lit", imported: 1, spam: 0 }]);
+    expect(await t.hashes()).toEqual(["0x01", "0x02", "0x03"]);
+  });
+
+  it("respects the off switch, a past To date and a changed address", async () => {
+    const t = await setup([{ hash: "0x01", at: ago(20_000) }, { hash: "0x02", at: ago(3000) }]);
+    await t.importNow({ to: ago(10_000).slice(0, 10) });
+    expect(await t.open()).toEqual([]);
+    expect(await t.hashes()).toEqual(["0x01"]);
+
+    await t.importNow();
+    await t.readAt(ago(600));
+    const s = (await t.app.inject({ url: "/api/state" })).json().settings;
+    const settings = { method: s.method, pooling: s.pooling, taxYear: s.taxYear, priceMatchDays: s.priceMatchDays, priceStaleDays: s.priceStaleDays, reconTolerance: s.reconTolerance };
+    await t.app.inject({ method: "PUT", url: "/api/settings", payload: { ...settings, autoFetch: false } });
+    expect(await t.open()).toEqual([]);
+    await t.app.inject({ method: "PUT", url: "/api/settings", payload: { ...settings, autoFetch: true } });
+
+    await t.app.inject({ method: "PUT", url: `/api/wallets/${t.w.id}`, payload: { ...t.wallet, address: OTHER } });
+    expect(await t.open()).toEqual([]);
+  });
+
+  it("adds nothing for a wallet deleted while it was being read, and shares one run between tabs", async () => {
+    const t = await setup([{ hash: "0x01", at: ago(5000) }]);
+    await t.importNow();
+    await t.readAt(ago(600));
+    t.net.rows.push({ hash: "0x02", at: ago(60) });
+    const [a, b] = await Promise.all([t.open(), t.open()]);
+    expect(a).toEqual(b);
+    expect(await t.hashes()).toEqual(["0x01", "0x02"]);
+
+    await t.readAt(ago(600));
+    t.net.during = () => t.app.inject({ method: "DELETE", url: `/api/wallets/${t.w.id}` });
+    expect(await t.open()).toEqual([]);
+    expect(await t.hashes()).toEqual([]);
+  });
+});

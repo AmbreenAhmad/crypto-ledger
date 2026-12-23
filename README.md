@@ -72,7 +72,9 @@ Every page shows the "Left to close" strip: prices needed, transactions to categ
   wallet) coin transfers and ERC-20 token transfers from Etherscan's API V2, with one free key from
   https://etherscan.io/apidashboard (entered once, kept in `data/keys.json`, never in backups).
   You pick a From and To date first (either can be left empty); only transactions on those days
-  (UTC) are added. Running it again only adds new transactions. NFTs are not read. Etherscan's free plan doesn't
+  (UTC) are added. Running it again only adds new transactions. After a first import with To left empty, **new transactions are fetched
+  automatically each time you open the app**, from where the last read stopped (all but the last 10
+  minutes, so Etherscan has every part of them); turn it off in Settings. NFTs are not read. Etherscan's free plan doesn't
   cover every network (for example Base, BNB Smart Chain and Avalanche); the app says so.
 - **Transactions:** search, tabs (All, Uncategorized, Categorized, Price needed, To review), token and
   wallet filters, running balance, price and value per row; click a row for details; tick rows for
@@ -116,7 +118,7 @@ Every page shows the "Left to close" strip: prices needed, transactions to categ
   reconciliation tolerance, appearance, labels and a data summary.
 - If `data/books.json` fails its checks when the app starts, the app stops and leaves the file
   untouched rather than loading part of it.
-- Live data is only fetched when you press a button, from the computer the app runs on; the
+- Live data is only fetched when you press a button (and, for new EVM transactions, when you open the app), from the computer the app runs on; the
   public APIs used need no key, except Import history (a free Etherscan key). Other networks: import history as CSV.
 
 Your books are saved to `data/books.json` in this folder after every change, so they are still

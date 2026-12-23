@@ -202,6 +202,8 @@ export interface Settings {
   reconTolerance: string;
   /** Where "Get prices" fetches daily prices from. */
   priceSource: PriceSource;
+  /** Fetch new EVM transactions when the app opens; on unless set to false. */
+  autoFetch?: boolean;
 }
 export interface Books {
   version: 1;
@@ -222,6 +224,11 @@ export interface Books {
   tokenContracts: TokenContract[];
   spam: SpamTransfer[];
   trustedTokens: TrustedToken[];
+  /**
+   * Per wallet id: the moment up to which its history was read, so new transactions can be fetched
+   * from there. null = the wallet's address changed, so its history must be imported again first.
+   */
+  historyRead: Record<string, string | null>;
 }
 
 /** Default chart of accounts. Codes match the engine's posting accounts (packages/core/src/accounts.ts). */
@@ -266,6 +273,7 @@ export const SettingsInput = z.object({
   priceStaleDays: z.number().int().min(1).max(3650),
   reconTolerance: decimalString,
   priceSource: z.enum(PRICE_SOURCES).optional(),
+  autoFetch: z.boolean().optional(),
 });
 
 export const ExternalBalanceInput = z.object({
@@ -315,6 +323,7 @@ export const BooksSchema = z.object({
     asset: z.string().min(1).max(20), amount: decimalString, contract: z.string().max(42), tokenName: z.string().max(120), reason: z.string().max(200), foundAt: iso,
   })),
   trustedTokens: z.array(z.object({ network: z.string().max(40), address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), symbol: z.string().max(20) })),
+  historyRead: z.record(z.string(), iso.nullable()),
 });
 
 /** Fills in fields added in later versions, then validates. Throws with the first problem found. */
@@ -369,6 +378,7 @@ export function emptyBooks(): Books {
     tokenContracts: [],
     spam: [],
     trustedTokens: [],
+    historyRead: {},
   };
 }
 
