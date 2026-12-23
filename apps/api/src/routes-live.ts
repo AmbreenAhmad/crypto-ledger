@@ -24,6 +24,10 @@ const DAY = 86_400_000;
 /** Optional days for Import history (UTC); an empty string means no limit on that side. */
 const Day = z.union([z.literal(""), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2024-03-12").refine((d) => !Number.isNaN(Date.parse(d)), "Not a real date")]);
 const HistoryRange = z.object({ from: Day.optional(), to: Day.optional() });
+/** Automatic fetching leaves out the newest minutes, so Etherscan has listed every part of a transaction. */
+const SETTLE = 10 * 60_000;
+/** Automatic fetching doesn't ask again for a wallet read less than this long ago. */
+const RECHECK = 5 * 60_000;
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Live prices and balances (public APIs, on request only), DeFi Positions and Integrations. */
@@ -140,6 +144,8 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     rows: B().wallets.flatMap((w) => walletRows(B(), w.name)),
     tolerance: B().settings.reconTolerance,
     evmNetworks: Object.keys(EVM_RPC),
+    // Up to when each wallet's history was read, for wallets whose new transactions are fetched automatically.
+    autoFetch: B().settings.autoFetch === false || !keys.get("etherscan") ? {} : Object.fromEntries(B().wallets.filter((w) => w.network in EVM_RPC && readable(w.network, w.address).ok).map((w) => [w.id, historyBase(w)])),
   }));
 
   // ---------------- EVM history (Etherscan API V2, needs a free API key) ----------------
@@ -157,6 +163,54 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     store.save();
     return allKeys();
   });
+  /** The time automatic fetching continues from: the last read, or the newest imported transaction. */
+  const historyBase = (w: Wallet): string | null => {
+    const read = B().historyRead[w.id];
+    if (read !== undefined) return read;
+    return B().transactions.reduce<string | null>((m, t) => (t.wallet === w.name && t.source === "chain" && (!m || t.date > m) ? t.date : m), null);
+  };
+  /**
+   * Reads a wallet's history from Etherscan and books what isn't there yet. With `since`, only
+   * transactions from that moment on are added, leaving out the last few minutes (see SETTLE).
+   */
+  const importHistory = async (w: Wallet, key: string, range: { from?: string; to?: string }, since?: string) => {
+    const books = B();
+    const { address, network } = w;
+    const settled = new Date(Date.now() - SETTLE).toISOString();
+    const h = await evmHistory(f, network, address, key, { ...opts, from: since ? since.slice(0, 10) : range.from, to: range.to, trusted: trustedKeys(books.trustedTokens) });
+    // Reading can take a minute: a restore, a clear or an edit of the wallet may have happened meanwhile.
+    if (B() !== books || !books.wallets.includes(w) || w.address !== address || w.network !== network)
+      throw new HttpError(409, "The wallet or the books changed while reading, so nothing was added. Try again.");
+    const inTime = (x: { date: string }) => !since || (x.date >= since && x.date <= settled);
+    const transactions = h.transactions.filter(inTime);
+    const spamLegs = h.spam.filter(inTime);
+    const base = historyBase(w);
+    const spam = keepSpam(w, spamLegs);
+    // Skip what is already in this wallet's books (same transaction hash), so it can be run again.
+    const have = new Set(B().transactions.filter((t) => t.wallet === w.name && t.txHash).map((t) => t.txHash!.toLowerCase()));
+    const fresh = transactions.filter((t) => !have.has(t.txHash.toLowerCase()));
+    const batch = newId();
+    const now = new Date().toISOString();
+    // Remember the token contracts seen, so Balance check reads those tokens too.
+    const known = new Set(B().tokenContracts.map((c) => `${c.network}|${c.address.toLowerCase()}`));
+    for (const c of h.contracts) if (!known.has(`${w.network}|${c.address}`)) B().tokenContracts.push({ network: w.network, ...c });
+    for (const t of fresh) B().transactions.push({ ...t, wallet: w.name, id: newId(), source: "chain", batch, createdAt: now, updatedAt: now });
+    if (fresh.length) store.audit("import", "transaction", `${since ? "Automatically fetched" : "Imported"} ${fresh.length} transactions for ${w.name} from ${w.network} (Etherscan)`);
+    // Everything up to `settled` is now read, unless the import stopped early or left a gap after the last read.
+    const toNow = !range.to || range.to >= ymd(new Date());
+    const noGap = !base || !range.from || range.from <= base.slice(0, 10);
+    const read = B().historyRead;
+    if (!h.truncated && toNow && noGap) read[w.id] = base && base > settled ? base : settled;
+    // Keep the old point, so a gap is still filled the next time.
+    else if (base) read[w.id] = base;
+    // A first import that ends on a chosen past day: later days were left out on purpose, so don't add them.
+    else if (!toNow) read[w.id] = null;
+    const days = fresh.map((t) => t.date).sort();
+    return {
+      imported: fresh.length, alreadyThere: transactions.length - fresh.length, read: h.read, truncated: h.truncated, skippedTokens: h.skippedTokens,
+      zeroValue: h.zeroValue, spam: spamLegs.length, spamNew: spam.added, spamRemoved: spam.removed, from: days[0] ?? null, to: days.at(-1) ?? null,
+    };
+  };
   app.post<{ Params: { id: string } }>("/api/wallets/:id/history", async (req) => {
     const w = B().wallets.find((x) => x.id === req.params.id);
     if (!w) throw new HttpError(404, "Connection not found");
@@ -167,24 +221,36 @@ export function registerLiveRoutes(app: FastifyInstance, store: BookStore, f: Fe
     if (!key) throw new HttpError(400, "Add your free Etherscan API key first (Settings → API keys)");
     const body = HistoryRange.parse(req.body ?? {});
     if (body.from && body.to && body.from > body.to) throw new HttpError(400, "The From date is after the To date");
-    const h = await evmHistory(f, w.network, w.address, key, { ...opts, from: body.from || undefined, to: body.to || undefined, trusted: trustedKeys(B().trustedTokens) });
-    const spam = keepSpam(w, h.spam);
-    // Skip what is already in this wallet's books (same transaction hash), so it can be run again.
-    const have = new Set(B().transactions.filter((t) => t.wallet === w.name && t.txHash).map((t) => t.txHash!.toLowerCase()));
-    const fresh = h.transactions.filter((t) => !have.has(t.txHash.toLowerCase()));
-    const batch = newId();
-    const now = new Date().toISOString();
-    // Remember the token contracts seen, so Balance check reads those tokens too.
-    const known = new Set(B().tokenContracts.map((c) => `${c.network}|${c.address.toLowerCase()}`));
-    for (const c of h.contracts) if (!known.has(`${w.network}|${c.address}`)) B().tokenContracts.push({ network: w.network, ...c });
-    for (const t of fresh) B().transactions.push({ ...t, wallet: w.name, id: newId(), source: "chain", batch, createdAt: now, updatedAt: now });
-    if (fresh.length) store.audit("import", "transaction", `Imported ${fresh.length} transactions for ${w.name} from ${w.network} (Etherscan)`);
-    const days = fresh.map((t) => t.date).sort();
-    return done({
-      imported: fresh.length, alreadyThere: h.transactions.length - fresh.length, read: h.read, truncated: h.truncated, skippedTokens: h.skippedTokens,
-      zeroValue: h.zeroValue, spam: h.spam.length, spamNew: spam.added, spamRemoved: spam.removed, from: days[0] ?? null, to: days.at(-1) ?? null,
-    });
+    return done(await importHistory(w, key, { from: body.from || undefined, to: body.to || undefined }));
   });
+
+  /**
+   * Fetches new transactions for every EVM wallet whose history was imported once before. The app
+   * calls this each time it is opened. The first import stays with the user, who picks its dates.
+   */
+  const fetchNew = async () => {
+    const results: { wallet: string; imported: number; spam: number; error?: string }[] = [];
+    const key = keys.get("etherscan");
+    if (B().settings.autoFetch === false || !key) return { results };
+    for (const w of [...B().wallets]) {
+      if (!(w.network in EVM_RPC) || !readable(w.network, w.address).ok) continue;
+      const since = historyBase(w);
+      // Read moments ago (e.g. the page was reloaded): nothing to ask for.
+      if (!since || Date.parse(since) > Date.now() - SETTLE - RECHECK) continue;
+      try {
+        const r = await importHistory(w, key, {}, since);
+        store.save();
+        results.push({ wallet: w.name, imported: r.imported, spam: r.spamNew });
+      } catch (e) {
+        // A wallet deleted or edited meanwhile is simply left for the next time.
+        if (!(e instanceof HttpError)) results.push({ wallet: w.name, imported: 0, spam: 0, error: (e as Error).message });
+      }
+    }
+    return { results };
+  };
+  let fetching: ReturnType<typeof fetchNew> | null = null;
+  // Two open tabs share one run.
+  app.post("/api/wallets/fetch-new", async () => (fetching ??= fetchNew().finally(() => (fetching = null))));
 
   // ---------------- Fake and spam tokens ----------------
   /**
@@ -420,6 +486,7 @@ function integrationsPreview(b: Books) {
     ["GET/POST/DELETE", "/api/prices, /api/prices/fetch", "Prices; fetch daily prices (Coinbase, CoinMarketCap or DefiLlama)"],
     ["POST", "/api/wallets/{id}/check, /api/wallets/refresh", "Read balances from the networks"],
     ["POST", "/api/wallets/{id}/history", "Import an EVM wallet's transaction history (Etherscan)"],
+    ["POST", "/api/wallets/fetch-new", "Fetch new transactions for every EVM wallet already imported (runs when the app opens)"],
     ["GET/PUT", "/api/keys", "API keys (only whether one is set is shown)"],
     ["GET/POST/DELETE", "/api/defi, /api/defi/import", "DeFi positions"],
     ["GET/POST", "/api/audit, /api/snapshots", "Audit trail and snapshots"],

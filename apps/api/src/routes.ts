@@ -110,6 +110,8 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
       throw new HttpError(409, `A connection named "${input.name}" already exists`);
     if (input.name !== w.name) for (const t of [...B().transactions, ...B().spam]) if (t.wallet === w.name) t.wallet = input.name;
     store.audit("update", "wallet", `Edited connection "${w.name}"${input.name !== w.name ? ` (renamed to "${input.name}")` : ""}`);
+    // Another address has another history: it is imported once by hand before new transactions are fetched.
+    if (input.address.toLowerCase() !== w.address.toLowerCase() || input.network !== w.network) B().historyRead[id] = null;
     Object.assign(w, input);
     return done(w);
   });
@@ -123,6 +125,7 @@ export function registerBookRoutes(app: FastifyInstance, store: BookStore, sampl
     B().spam = B().spam.filter((t) => t.wallet !== w.name);
     if (own) store.audit("delete", "transaction", `Deleted ${own} transactions of "${w.name}" (wallet being deleted)`);
     B().wallets = B().wallets.filter((x) => x.id !== id);
+    delete B().historyRead[id];
     store.audit("delete", "wallet", `Deleted connection "${w.name}"`);
     return done({ deleted: true, transactionsDeleted: own });
   });

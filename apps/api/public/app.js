@@ -35,8 +35,8 @@ const TYPE_NAMES = {
 };
 const WALLET_TYPE_NAMES = { hot: "Hot Wallet", cold: "Cold Storage", exchange: "Exchange", bank: "Bank Account", custodian: "Custodian" };
 
-async function api(method, url, body, type = "application/json") {
-  const saving = method !== "GET";
+async function api(method, url, body, type = "application/json", quiet = false) {
+  const saving = method !== "GET" && !quiet;
   if (saving) setSaved("busy");
   const res = await fetch(url, {
     method,
@@ -399,6 +399,11 @@ async function renderWallets(ct) {
     if (!rows.length || !rows[0].at) return `<div class="tm" style="font-size:12px;margin-top:6px">${ok.ok ? "Balance not read yet." : esc(ok.why)}</div>`;
     return `<div style="margin-top:6px;font-size:12px"><div class="tm">Blockchain balance, read ${esc(dt(rows[0].at))} UTC</div>${rows.map((r) => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(r.asset)}</span><span>${r.api === null ? "—" : qty(r.api)} <span class="chip ${r.status === "MATCHED" ? "grn" : r.status === "DIFFERENCE" ? "yel" : ""}">${r.status === "MATCHED" ? "matches software" : r.status === "DIFFERENCE" ? `software ${qty(r.books)}` : "not read"}</span></span></div>`).join("")}</div>`;
   };
+  const autoLine = (w) => {
+    if (!(w.id in bal.autoFetch)) return "";
+    const at = bal.autoFetch[w.id];
+    return `<div class="tm" style="font-size:12px;margin:6px 0">${at ? `New transactions are fetched when you open the app. Up to date to ${esc(dt(at))} UTC.` : "Press Import history once with the To date empty. After that, new transactions are fetched when you open the app."}</div>`;
+  };
   ct.innerHTML = `<div class="ph"><div><h2>Wallet/Bank Connection Management</h2><div class="sub">${plural(ws.length, "connection")} configured</div></div>
     <div class="acts"><button class="bt bt-g" id="w-sync" title="Read the current balance of every wallet that has an address, from public network APIs">⟳ Refresh balances</button><button class="bt bt-g" id="w-imp">⬆ Import transactions CSV</button><button class="bt" id="w-add">+ Add Connection</button></div></div>
     ${ws.length ? `<div class="wallets">${ws.map((w, i) => `<div class="wcard" style="--c:${esc(w.color)};animation-delay:${i * 0.04}s">
@@ -409,6 +414,7 @@ async function renderWallets(ct) {
           <span>Transactions</span><span>${(counts[w.name] || 0).toLocaleString()}</span></div>
         ${onChain(w)}
         ${dates(w)}
+        ${autoLine(w)}
         <div class="acts"><button class="bt bt-g bt-sm" data-tx="${esc(w.name)}">View transactions</button>${bal.readable[w.id].ok ? `<button class="bt bt-g bt-sm" data-chk="${esc(w.id)}" title="Compare the blockchain's balance with the software's balance, token by token">Balance check</button>` : ""}${bal.readable[w.id].ok && bal.evmNetworks.includes(w.network) ? `<button class="bt bt-g bt-sm" data-hist="${esc(w.id)}" title="Bring in this wallet's transactions from the blockchain">Import history</button>` : ""}<button class="bt bt-g bt-sm" data-edit="${esc(w.id)}">Edit</button><button class="bt bt-g bt-sm" data-del="${esc(w.id)}">Delete</button></div>
       </div>`).join("")}</div>`
       : `<div class="card empty"><h3>No connections yet</h3><p>Add each wallet, exchange account or bank account you hold crypto or cash in.<br>Importing a transactions CSV also adds the wallets it names.</p>
@@ -1454,6 +1460,27 @@ async function runImportHistory(w, btn, range) {
   }
 }
 
+// ---------- New transactions, fetched each time the app is opened ----------
+async function fetchNewTransactions() {
+  let results;
+  try {
+    ({ results } = await api("POST", "/api/wallets/fetch-new", undefined, undefined, true));
+  } catch {
+    return; // The page itself already shows when the app isn't running.
+  }
+  const added = results.filter((r) => r.imported);
+  const failed = results.filter((r) => r.error);
+  const n = added.reduce((sum, r) => sum + r.imported, 0);
+  // Show the new figures, unless that would close a window or wipe something being typed or ticked.
+  const busy = $("#modal-root").innerHTML || !$("#drawer").hidden || $(".menu") || S.tx.selected.size || S.view === "settings" || document.activeElement?.matches("input,select,textarea");
+  if ((n || (results.length && S.view === "wallets")) && !busy) await refresh();
+  const say = [
+    n ? `Added ${plural(n, "new transaction")} (${added.map((r) => r.wallet).join(", ")})${busy ? ". Open a page again to see them" : ""}` : "",
+    failed.length ? `Could not fetch new transactions for ${failed.map((r) => r.wallet).join(", ")}: ${failed[0].error}` : "",
+  ].filter(Boolean);
+  if (say.length) toast(say.join(". "));
+}
+
 // ---------- Live balances (shared by Wallets and Reconciliation) ----------
 async function refreshBalances(btn) {
   btn.disabled = true;
@@ -1648,6 +1675,9 @@ async function renderSettings(ct) {
     </div><div>
       <div class="card"><h3>Appearance</h3><select id="st-theme">${[["system", "Match my system"], ["light", "Light"], ["dark", "Dark"]].map(([v, n]) => `<option value="${v}" ${theme === v ? "selected" : ""}>${n}</option>`).join("")}</select>
         <p class="tm" style="font-size:12px">Saved in this browser only; it doesn't change your books.</p></div>
+      <div class="card"><h3>New transactions</h3>
+        <label style="display:flex;gap:8px;align-items:center"><input id="st-auto" type="checkbox" style="width:auto" ${s.autoFetch === false ? "" : "checked"} /> Fetch new transactions when I open the app</label>
+        <p class="tm" style="font-size:12px">For EVM wallets where you have pressed Import history once with the To date empty. Uses your Etherscan key.</p></div>
       <div class="card"><h3>API keys</h3><div class="sub">Etherscan is used by Import history on EVM wallets; CoinMarketCap by Get prices when you pick it. Kept on this computer, never in backups.</div>
         <div id="st-keys" class="tm">…</div></div>
       ${S.user ? `<div class="card"><h3>Sign-in</h3><div class="sub">Signed in as <b>${esc(S.user)}</b></div><button class="bt bt-g" id="st-pw">Change password</button></div>` : ""}
@@ -1682,6 +1712,7 @@ async function renderSettings(ct) {
       await api("PUT", "/api/settings", {
         method: $("#st-method").value, pooling: $("#st-pool").value, taxYear: $("#st-year").value ? Number($("#st-year").value) : null,
         priceMatchDays: Number($("#st-match").value), priceStaleDays: Number($("#st-stale").value), reconTolerance: $("#st-tol").value.trim(),
+        ...($("#st-auto").checked === (s.autoFetch !== false) ? {} : { autoFetch: $("#st-auto").checked }),
       });
       S.tax.method = null;
       S.tax.year = null;
@@ -1736,6 +1767,7 @@ const HELP = [
       <li>Press <b>Import history</b> on its card. The first time, it asks for a free Etherscan API key and shows how to get one.</li>
       <li>Choose the <b>From</b> and <b>To</b> dates you want to bring in (leave one empty for no limit), then press Import. Transactions already in your books are skipped.</li>
       <li>Then press <b>Get prices</b> on Prices and review the new transactions.</li></ol>
+      <p>After a first import with <b>To</b> left empty, the app fetches the wallet's new transactions by itself each time you open it, starting where it last stopped. A transaction made in the last 10 minutes is picked up the next time you open the app, or press Import history to get it now. You can turn this off in <a href="#settings">Settings</a>.</p>
       <p>It reads coin transactions, coins sent by contracts (internal transfers) and token transfers (ERC-20). NFTs are not read. Etherscan's free plan doesn't cover every network (for example Base, BNB Smart Chain and Avalanche need a paid plan); for those, import a CSV. Running it again only adds what's new. <b>Balance check</b> needs no key: it reads the coin, the main tokens (USDC, USDT, DAI, WETH, WBTC where they exist) and every token Import history has seen in the wallet.</p>`],
     ["Fake tokens: why is a USDC deposit missing?", `<p>Scammers make their own tokens named "USDC", "USDT" and so on and send them to many wallets, often from an address that looks like one you use, hoping you copy it next time you send money. On the blockchain these look like real deposits, but they are worth nothing.</p>
       <p><b>Import history</b> only accepts USDC, USDT, PYUSD, DAI, WETH and WBTC from their official token contracts. Other tokens using those names, tokens named like the network's own coin (an "ETH" token), and tokens whose name advertises a website or a reward are kept out of your books, balances and reports. Zero-value transfers are ignored.</p>
@@ -1756,7 +1788,7 @@ const HELP = [
     ["How do I get the newest version?", `<p>Stop the app (Ctrl+C), then in PowerShell run these one at a time:</p>
       <pre>cd $HOME\\Documents\\crypto-ledger</pre><pre>git checkout main</pre><pre>git pull</pre><pre>pnpm install</pre><pre>pnpm api</pre>
       <p>Then open http://localhost:3000.</p>`],
-    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Balance check", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Etherscan, CoinMarketCap, DefiLlama), and only when you press them. They receive the asset names, token contract addresses or the wallet address (and your Etherscan or CoinMarketCap key), nothing else.</p>`],
+    ["Does the app send my data anywhere?", `<p>No. Everything stays on this computer. Only "Get prices", "Balance check", "Refresh balances" and "Import history" contact public websites (Coinbase, mempool.space, Stellar Horizon, publicnode.com, Etherscan, CoinMarketCap, DefiLlama), and only when you press them. The one exception: opening the app fetches new transactions from Etherscan for EVM wallets you have already imported (turn it off in Settings). They receive the asset names, token contract addresses or the wallet address (and your Etherscan or CoinMarketCap key), nothing else.</p>`],
     ["I made a mistake. Can I undo it?", `<p>Edit or delete the transaction; the Audit Trail keeps a record. After a restore, Database → Undo restore puts the books back. Keeping regular backups is the safest way.</p>`],
   ]],
 ];
@@ -1796,4 +1828,4 @@ fetch("/api/auth/status").then((r) => (r.ok ? r.json() : null)).then((a) => {
 }).catch(() => {});
 window.addEventListener("hashchange", route);
 window.go = go;
-route();
+route().then(fetchNewTransactions);
